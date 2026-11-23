@@ -17,6 +17,12 @@
       Choose your language · अपनी भाषा चुनें · మీ భాషను ఎంచుకోండి
     </p>
 
+    <!-- What the microphone heard -->
+    <p id="heard" class="heard" aria-live="polite" hidden></p>
+
+    <!-- Problems, e.g. microphone blocked -->
+    <p id="notice" class="notice" role="alert" hidden></p>
+
     <!-- Screen: language -->
     <section id="screen-language" class="screen" aria-labelledby="caption">
       <div class="choices">
@@ -37,6 +43,7 @@
     </div>
   </main>
 
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

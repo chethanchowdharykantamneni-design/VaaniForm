@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VaaniForm parser tests</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 16px;
+      background: #fff;
+      color: #111;
+      font-family: system-ui, -apple-system, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Telugu", sans-serif;
+      font-size: 18px;
+    }
+    h1 { font-size: 1.4rem; margin: 0 0 8px; }
+    #total { font-size: 1.3rem; font-weight: 700; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; }
+    #total.ok { background: #0a7a2f; color: #fff; }
+    #total.bad { background: #b00020; color: #fff; }
+    ol { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+    li { padding: 10px 14px; border-radius: 8px; overflow-wrap: anywhere; }
+    li.pass { background: #d7f5df; border-left: 8px solid #0a7a2f; }
+    li.fail { background: #ffd9de; border-left: 8px solid #b00020; }
+    .name { font-weight: 600; }
+    .detail { font-family: ui-monospace, Menlo, monospace; font-size: 0.9rem; margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <h1>VaaniForm parser tests</h1>
+  <div id="total" role="status">Running…</div>
+  <ol id="results"></ol>
+
+  <script src="parser.js"></script>
+  <script>
+    const digitsOf = (text) => () => parseSpokenNumber(text).digits;
+
+    const tests = [
+      { name: '"nine eight seven six" → 9876', run: digitsOf('nine eight seven six'), expected: '9876' },
+      { name: '"double nine four" → 994', run: digitsOf('double nine four'), expected: '994' },
+      { name: '"triple zero five" → 0005', run: digitsOf('triple zero five'), expected: '0005' },
+      { name: '"98765 43210" → 9876543210', run: digitsOf('98765 43210'), expected: '9876543210' },
+      { name: 'Devanagari digits "९८७६५" → 98765', run: digitsOf('९८७६५'), expected: '98765' },
+      { name: 'Telugu digits "౯౮౭౬౫" → 98765', run: digitsOf('౯౮౭౬౫'), expected: '98765' },
+      { name: 'Hindi "एक दो तीन चार" → 1234', run: digitsOf('एक दो तीन चार'), expected: '1234' },
+      { name: 'Telugu "ఒకటి రెండు మూడు నాలుగు" → 1234', run: digitsOf('ఒకటి రెండు మూడు నాలుగు'), expected: '1234' },
+      { name: 'Hindi "डबल नौ चार" → 994', run: digitsOf('डबल नौ चार'), expected: '994' },
+      {
+        name: '"mera number nine eight सात హై" → 987, fillers ignored',
+        run: () => parseSpokenNumber('mera number nine eight सात హై'),
+        expected: { digits: '987', ignored: [] },
+      },
+      { name: 'Mixed "nine आठ ఏడు" → 987', run: digitsOf('nine आठ ఏడు'), expected: '987' },
+      { name: '"double" alone → empty digits', run: digitsOf('double'), expected: '' },
+      { name: 'validateConsumerNumber("987654321") (9 digits) → false', run: () => validateConsumerNumber('987654321'), expected: false },
+      { name: 'validateConsumerNumber("9876543210") (10 digits) → true', run: () => validateConsumerNumber('9876543210'), expected: true },
+      { name: 'validateMobile("5876543210") → false', run: () => validateMobile('5876543210'), expected: false },
+      { name: 'validateMobile("9876543210") → true', run: () => validateMobile('9876543210'), expected: true },
+    ];
+
+    const show = (v) => JSON.stringify(v);
+    const list = document.getElementById('results');
+    let passed = 0;
+
+    for (const t of tests) {
+      let actual;
+      try { actual = t.run(); } catch (err) { actual = 'Error: ' + err.message; }
+      const ok = show(actual) === show(t.expected);
+      if (ok) passed++;
+
+      const li = document.createElement('li');
+      li.className = ok ? 'pass' : 'fail';
+      const name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = (ok ? '✓ PASS  ' : '✗ FAIL  ') + t.name;
+      li.appendChild(name);
+      if (!ok) {
+        const detail = document.createElement('div');
+        detail.className = 'detail';
+        detail.textContent = 'expected ' + show(t.expected) + ', actual ' + show(actual);
+        li.appendChild(detail);
+      }
+      list.appendChild(li);
+    }
+
+    const total = document.getElementById('total');
+    total.textContent = passed + ' of ' + tests.length + ' passed';
+    total.className = passed === tests.length ? 'ok' : 'bad';
+  </script>
+</body>
+</html>

@@ -32,6 +32,37 @@
       </div>
     </section>
 
+    <!-- Screen: what would you like to do? -->
+    <section id="screen-task" class="screen" hidden>
+      <button id="task-bill" class="choice"></button>
+    </section>
+
+    <!-- Screen: demo form -->
+    <section id="screen-form" class="screen" hidden>
+      <!-- Yes / No for "Is this right?", right under the question -->
+      <div id="confirm-buttons" class="confirm" hidden>
+        <button id="btn-yes" class="choice yes"></button>
+        <button id="btn-no" class="choice no"></button>
+      </div>
+      <div class="form-card">
+        <h2 id="form-title"></h2>
+        <dl class="fields">
+          <div class="field" data-field="name">
+            <dt id="label-name"></dt>
+            <dd id="value-name"></dd>
+          </div>
+          <div class="field" data-field="consumer">
+            <dt id="label-consumer"></dt>
+            <dd id="value-consumer" class="digits"></dd>
+          </div>
+          <div class="field" data-field="mobile">
+            <dt id="label-mobile"></dt>
+            <dd id="value-mobile" class="digits"></dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
     <!-- Microphone -->
     <div class="mic-wrap">
       <button id="mic" class="mic" aria-label="Microphone" aria-pressed="false">
@@ -44,6 +75,7 @@
   </main>
 
   <script src="i18n.js"></script>
+  <script src="parser.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -23,10 +23,13 @@ const PARSER_REPEAT_WORDS = {
 const PARSER_FILLER_WORDS = new Set([
   // English
   'my', 'is', "it's", 'its', 'it', 'the', 'number', 'uh', 'um', 'please',
+  'consumer', 'mobile', 'phone',
   // Hindi (romanised and Devanagari)
   'mera', 'meri', 'hai', 'मेरा', 'मेरी', 'नंबर', 'नम्बर', 'है',
+  'कंज़्यूमर', 'कंज्यूमर', 'मोबाइल', 'फोन', 'फ़ोन',
   // Telugu
   'నా', 'నంబర్', 'నెంబర్', 'హై', 'అండి',
+  'కన్స్యూమర్', 'కంస్యూమర్', 'మొబైల్', 'ఫోన్',
 ]);
 
 // Native-script digits → ASCII digits.

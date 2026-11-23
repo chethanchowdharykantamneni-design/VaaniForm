@@ -43,6 +43,7 @@ main {
   border: 3px solid var(--accent);
   border-radius: var(--radius);
   min-height: 3em;
+  white-space: pre-line;   /* lets a caption show a value and a question on two lines */
 }
 
 .heard {
@@ -94,13 +95,43 @@ main {
 }
 .choice[aria-pressed="true"] span { color: var(--accent-fg); }
 
+/* Demo form */
+.form-card {
+  padding: 16px;
+  border: 3px solid var(--fg);
+  border-radius: var(--radius);
+  background: #111;
+}
+.form-card h2 { margin: 0 0 12px; font-size: 1.2rem; color: var(--accent); }
+.fields { margin: 0; display: flex; flex-direction: column; gap: 12px; }
+.field {
+  padding: 10px 12px;
+  border: 2px solid #444;
+  border-radius: 10px;
+}
+.field.active { border-color: var(--accent); border-width: 4px; }
+.field dt { font-size: 1rem; color: var(--muted); }
+.field dd { margin: 4px 0 0; font-size: 1.5rem; font-weight: 700; min-height: 1.4em; overflow-wrap: anywhere; }
+.field dd.digits { letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
+.field dd.preview { color: var(--muted); }
+
+.confirm { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.confirm[hidden] { display: none; }
+.choice.yes { border-color: #4cd964; }
+.choice.no { border-color: #ff6b6b; }
+
 .mic-wrap {
   margin-top: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding-bottom: 16px;
+  padding: 12px 0 16px;
+  /* Keep the mic on screen at the bottom, even when the form is long. */
+  position: sticky;
+  bottom: 0;
+  background: var(--bg);
+  border-top: 2px solid #333;
 }
 
 .mic {

@@ -50,6 +50,11 @@
         expected: { digits: '987', ignored: [] },
       },
       { name: 'Mixed "nine आठ ఏడు" → 987', run: digitsOf('nine आठ ఏడు'), expected: '987' },
+      {
+        name: '"mera consumer number nine eight" → 98, fillers ignored',
+        run: () => parseSpokenNumber('mera consumer number nine eight'),
+        expected: { digits: '98', ignored: [] },
+      },
       { name: '"double" alone → empty digits', run: digitsOf('double'), expected: '' },
       { name: 'validateConsumerNumber("987654321") (9 digits) → false', run: () => validateConsumerNumber('987654321'), expected: false },
       { name: 'validateConsumerNumber("9876543210") (10 digits) → true', run: () => validateConsumerNumber('9876543210'), expected: true },

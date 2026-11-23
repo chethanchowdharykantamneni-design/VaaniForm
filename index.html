@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VaaniForm</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>VaaniForm</h1>
+  </header>
+
+  <main id="app">
+    <!-- Caption: every line the app says is also shown here -->
+    <p id="caption" class="caption" aria-live="polite">
+      Choose your language · अपनी भाषा चुनें · మీ భాషను ఎంచుకోండి
+    </p>
+
+    <!-- Screen: language -->
+    <section id="screen-language" class="screen" aria-labelledby="caption">
+      <div class="choices">
+        <button class="choice" data-lang="hi" lang="hi" aria-pressed="false">हिन्दी<span>Hindi</span></button>
+        <button class="choice" data-lang="te" lang="te" aria-pressed="false">తెలుగు<span>Telugu</span></button>
+        <button class="choice" data-lang="en" lang="en" aria-pressed="false">English<span>English</span></button>
+      </div>
+    </section>
+
+    <!-- Microphone -->
+    <div class="mic-wrap">
+      <button id="mic" class="mic" aria-label="Microphone" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/>
+        </svg>
+      </button>
+      <p id="mic-status" class="mic-status">Tap to speak</p>
+    </div>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

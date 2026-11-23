@@ -25,8 +25,15 @@ const I18N = {
   // in any of the three scripts. Matched in lower case.
   languageWords: {
     hi: ['hindi', 'हिंदी', 'हिन्दी', 'హిందీ', 'హింది'],
-    te: ['telugu', 'telegu', 'तेलुगु', 'तेलुगू', 'तेलगु', 'तेलगू', 'తెలుగు'],
-    en: ['english', 'inglish', 'इंग्लिश', 'अंग्रेजी', 'अंग्रेज़ी', 'ఇంగ్లీష్', 'ఇంగ్లిష్', 'ఆంగ్లం'],
+    te: ['telugu', 'telegu', 'तेलुगु', 'तेलुगू', 'तेलगु', 'तेलगू', 'तेलु', 'तेलग', 'తెలుగు'],
+    en: ['english', 'inglish', 'इंग्लिश', 'अंग्रेजी', 'अंग्रेज़ी', 'ఇంగ్లీష్', 'ఇంగ్లిష్', 'ఇంగ్లీషు', 'ఆంగ్లం'],
+  },
+
+  // Spoken before listening again in the next language.
+  sayAgain: {
+    hi: 'कृपया फिर से बोलें।',
+    te: 'దయచేసి మళ్ళీ చెప్పండి.',
+    en: 'Please say it again.',
   },
 
   // Shown before a language is chosen, so these appear in all three languages.

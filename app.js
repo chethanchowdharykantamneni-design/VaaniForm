@@ -4,6 +4,8 @@ const state = {
   lang: null,          // chosen language: 'hi' | 'te' | 'en'
   speaking: false,
   listening: false,
+  listenLang: null,    // language the recognizer is currently using
+  cycle: false,        // true while trying hi-IN → te-IN → en-IN
   micAvailable: true,
 };
 
@@ -115,8 +117,8 @@ function setListening(on) {
 function updateMicStatus(text) {
   if (text) { micStatusEl.textContent = text; return; }
   if (!state.micAvailable) micStatusEl.textContent = 'Microphone off';
-  else if (state.listening) micStatusEl.textContent = 'Listening…';
-  else if (afterSpeaking) micStatusEl.textContent = 'Wait…';
+  else if (state.listening) micStatusEl.textContent = 'Listening… ' + I18N.nativeName[state.listenLang];
+  else if (afterSpeaking || state.cycle) micStatusEl.textContent = 'Wait…';
   else micStatusEl.textContent = 'Tap to speak';
 }
 
@@ -150,16 +152,29 @@ function startListening() {
   showNotice('');
   showHeard('');
   const run = ++listenRun;
+  state.cycle = true;
   tryLanguage(0, run);
 }
 
-function tryLanguage(index, run) {
+// Before listening in the next language, ask the user (in that language)
+// to say it again, so they know a new try has started.
+function askAgainThen(index, run) {
   if (run !== listenRun) return;
   if (index >= I18N.order.length) {
+    state.cycle = false;
     setListening(false);
     showNotice(allLanguages('notUnderstood'));
     return;
   }
+  const lang = I18N.order[index];
+  speak([{ text: I18N.sayAgain[lang], lang }]).then((outcome) => {
+    if (run !== listenRun || outcome === 'cancelled') return;
+    tryLanguage(index, run);
+  });
+}
+
+function tryLanguage(index, run) {
+  if (run !== listenRun) return;
 
   const rec = new Recognition();
   recognizer = rec;
@@ -171,7 +186,11 @@ function tryLanguage(index, run) {
   let matched = false;
   let fatal = false;
 
-  rec.onstart = () => { if (run === listenRun) setListening(true); };
+  rec.onstart = () => {
+    if (run !== listenRun) return;
+    state.listenLang = I18N.order[index];
+    setListening(true);
+  };
 
   rec.onresult = (event) => {
     if (run !== listenRun) return;
@@ -190,6 +209,7 @@ function tryLanguage(index, run) {
       micUnavailable();
     } else if (event.error === 'network') {
       fatal = true;
+      state.cycle = false;
       setListening(false);
       showNotice(allLanguages('needsInternet'));
     }
@@ -202,18 +222,21 @@ function tryLanguage(index, run) {
       if (run === listenRun) setListening(false);
       return;
     }
-    tryLanguage(index + 1, run);
+    setListening(false);            // ring off while the prompt is spoken
+    askAgainThen(index + 1, run);
   };
 
   try {
     rec.start();
   } catch (err) {
+    state.cycle = false;
     setListening(false);
   }
 }
 
 function stopListening() {
   listenRun++;
+  state.cycle = false;
   afterSpeaking = null;
   if (recognizer) { recognizer.abort(); recognizer = null; }
   setListening(false);
@@ -242,8 +265,13 @@ langButtons.forEach((btn) => {
 });
 
 micEl.addEventListener('click', () => {
-  if (state.listening || afterSpeaking) stopListening();
-  else startListening();
+  if (state.listening || afterSpeaking || state.cycle) {
+    const wasCycle = state.cycle;
+    stopListening();
+    if (wasCycle) stopSpeaking();   // also stop a "say it again" prompt
+  } else {
+    startListening();
+  }
 });
 
 if (!Recognition) micUnavailable();

@@ -1,16 +1,21 @@
-// VaaniForm — spoken number parser and validators.
-// Pure functions: no DOM, no speech. Loaded by tests.html (and by the app later).
+// VaaniForm — spoken number, date and letter parsers, and validators.
+// Pure functions: no DOM, no speech. Used by the app and by tests.html.
 
 const PARSER_DIGIT_WORDS = {
   // English
   zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4',
   five: '5', six: '6', seven: '7', eight: '8', nine: '9',
-  // Hindi
+  // Hindi (Devanagari and romanised)
   'शून्य': '0', 'जीरो': '0', 'एक': '1', 'दो': '2', 'तीन': '3', 'चार': '4',
-  'पांच': '5', 'पाँच': '5', 'छह': '6', 'छः': '6', 'सात': '7', 'आठ': '8', 'नौ': '9',
+  'पांच': '5', 'पाँच': '5', 'छह': '6', 'छः': '6', 'छे': '6', 'सात': '7', 'आठ': '8', 'नौ': '9',
+  shunya: '0', ek: '1', do: '2', teen: '3', char: '4', chaar: '4', paanch: '5', panch: '5',
+  chhah: '6', chhe: '6', saat: '7', aath: '8', nau: '9',
   // Telugu
-  'సున్నా': '0', 'జీరో': '0', 'ఒకటి': '1', 'రెండు': '2', 'మూడు': '3', 'నాలుగు': '4',
-  'ఐదు': '5', 'ఆరు': '6', 'ఏడు': '7', 'ఎనిమిది': '8', 'తొమ్మిది': '9',
+  'సున్నా': '0', 'సున్న': '0', 'జీరో': '0', 'ఒకటి': '1', 'రెండు': '2', 'మూడు': '3', 'నాలుగు': '4',
+  'ఐదు': '5', 'అయిదు': '5', 'ఆరు': '6', 'ఏడు': '7', 'ఎనిమిది': '8', 'తొమ్మిది': '9',
+  // English digit words as Hindi/Telugu recognisers often write them
+  'वन': '1', 'टू': '2', 'थ्री': '3', 'फोर': '4', 'फाइव': '5', 'सिक्स': '6', 'सेवन': '7', 'एट': '8', 'नाइन': '9',
+  'వన్': '1', 'టూ': '2', 'త్రీ': '3', 'ఫోర్': '4', 'ఫైవ్': '5', 'సిక్స్': '6', 'సెవెన్': '7', 'ఎయిట్': '8', 'నైన్': '9',
 };
 
 // Words that repeat the next digit.
@@ -22,26 +27,26 @@ const PARSER_REPEAT_WORDS = {
 // Words that carry no digit and are dropped silently.
 const PARSER_FILLER_WORDS = new Set([
   // English
-  'my', 'is', "it's", 'its', 'it', 'the', 'number', 'uh', 'um', 'please',
-  'consumer', 'mobile', 'phone',
+  'my', 'is', "it's", 'its', 'it', 'the', 'number', 'uh', 'um', 'please', 'and',
+  'consumer', 'mobile', 'phone', 'aadhaar', 'aadhar', 'account',
   // Hindi (romanised and Devanagari)
-  'mera', 'meri', 'hai', 'मेरा', 'मेरी', 'नंबर', 'नम्बर', 'है',
-  'कंज़्यूमर', 'कंज्यूमर', 'मोबाइल', 'फोन', 'फ़ोन',
+  'mera', 'meri', 'hai', 'मेरा', 'मेरी', 'नंबर', 'नम्बर', 'है', 'और',
+  'कंज़्यूमर', 'कंज्यूमर', 'मोबाइल', 'फोन', 'फ़ोन', 'आधार',
   // Telugu
-  'నా', 'నంబర్', 'నెంబర్', 'హై', 'అండి',
-  'కన్స్యూమర్', 'కంస్యూమర్', 'మొబైల్', 'ఫోన్',
+  'నా', 'నంబర్', 'నెంబర్', 'హై', 'అండి', 'మరియు',
+  'కన్స్యూమర్', 'కంస్యూమర్', 'మొబైల్', 'ఫోన్', 'ఆధార్',
 ]);
 
 // Native-script digits → ASCII digits.
 function toAsciiDigits(s) {
-  return s.replace(/[०-९]/g, (c) => String(c.charCodeAt(0) - 0x0966))
-          .replace(/[౦-౯]/g, (c) => String(c.charCodeAt(0) - 0x0C66));
+  return String(s).replace(/[०-९]/g, (c) => String(c.charCodeAt(0) - 0x0966))
+                  .replace(/[౦-౯]/g, (c) => String(c.charCodeAt(0) - 0x0C66));
 }
 
 // Normalise a word for lookup: Unicode NFC, lower case, straight apostrophe,
 // and no Devanagari nukta (so ज़ीरो matches जीरो).
 function normaliseWord(w) {
-  return w.normalize('NFC').toLowerCase().replace(/[’‘]/g, "'").replace(/़/g, '');
+  return String(w).normalize('NFC').toLowerCase().replace(/[’‘]/g, "'").replace(/़/g, '');
 }
 
 const PARSER_LOOKUP = (() => {
@@ -53,21 +58,21 @@ const PARSER_LOOKUP = (() => {
   return { digits, repeats, fillers };
 })();
 
+const TOKEN_RE = /[0-9०-९౦-౯]+|[^\s0-9०-९౦-౯.,!?;:।॥\-/]+/g;
+
 // parseSpokenNumber("double nine four") → { digits: "994", ignored: [] }
 function parseSpokenNumber(text) {
   const digitsOut = [];
   const ignored = [];
   let repeat = null;   // { times, word } waiting for the next digit
 
-  // Tokens are runs of digits (any script) or runs of other non-space characters.
-  const tokens = String(text || '').match(/[0-9०-९౦-౯]+|[^\s0-9०-९౦-౯.,!?;:।॥\-]+/g) || [];
+  const tokens = String(text || '').match(TOKEN_RE) || [];
 
   const pushDigit = (d) => {
     const times = repeat ? repeat.times : 1;
     digitsOut.push(d.repeat(times));
     repeat = null;
   };
-
   const dropRepeat = () => {
     if (repeat) { ignored.push(repeat.word); repeat = null; }
   };
@@ -79,26 +84,18 @@ function parseSpokenNumber(text) {
       digitsOut.push(ascii.slice(1));
       continue;
     }
-
     const word = normaliseWord(token);
     if (PARSER_LOOKUP.fillers.has(word)) continue;
-
     if (word in PARSER_LOOKUP.repeats) {
       dropRepeat();                   // "double double nine" → the first double is ignored
       repeat = { times: PARSER_LOOKUP.repeats[word], word: token };
       continue;
     }
-
-    if (word in PARSER_LOOKUP.digits) {
-      pushDigit(PARSER_LOOKUP.digits[word]);
-      continue;
-    }
-
+    if (word in PARSER_LOOKUP.digits) { pushDigit(PARSER_LOOKUP.digits[word]); continue; }
     // Not understood: never guess a digit.
     dropRepeat();
     ignored.push(token);
   }
-
   dropRepeat();                       // a trailing double/triple has no digit after it
   return { digits: digitsOut.join(''), ignored };
 }
@@ -109,4 +106,142 @@ function validateConsumerNumber(digits) {
 
 function validateMobile(digits) {
   return /^[6-9][0-9]{9}$/.test(String(digits));
+}
+
+function validateAadhaar(digits) {
+  return /^[2-9][0-9]{11}$/.test(String(digits));
+}
+
+function validatePan(text) {
+  return /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(String(text));
+}
+
+// ---------- Dates ----------
+
+const PARSER_MONTHS = [
+  ['january', 'jan', 'जनवरी', 'జనవరి'],
+  ['february', 'feb', 'फरवरी', 'फ़रवरी', 'ఫిబ్రవరి'],
+  ['march', 'mar', 'मार्च', 'మార్చి'],
+  ['april', 'apr', 'अप्रैल', 'ఏప్రిల్'],
+  ['may', 'मई', 'మే'],
+  ['june', 'jun', 'जून', 'జూన్'],
+  ['july', 'jul', 'जुलाई', 'జూలై', 'జులై'],
+  ['august', 'aug', 'अगस्त', 'ఆగస్టు', 'ఆగస్ట్'],
+  ['september', 'sep', 'sept', 'सितंबर', 'सितम्बर', 'సెప్టెంబర్', 'సెప్టెంబరు'],
+  ['october', 'oct', 'अक्टूबर', 'అక్టోబర్', 'అక్టోబరు'],
+  ['november', 'nov', 'नवंबर', 'नवम्बर', 'నవంబర్', 'నవంబరు'],
+  ['december', 'dec', 'दिसंबर', 'दिसम्बर', 'డిసెంబర్', 'డిసెంబరు'],
+].map((names) => names.map(normaliseWord));
+
+function isRealDate(d, m, y) {
+  if (!(y >= 1900 && y <= 2100 && m >= 1 && m <= 12 && d >= 1)) return false;
+  const days = new Date(y, m, 0).getDate();
+  return d <= days;
+}
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+// "15 August 1960" / "15 08 1960" / "one five zero eight one nine six zero" → "15/08/1960".
+// Returns null when the words do not make a real date (never guesses).
+function parseSpokenDate(text) {
+  const tokens = String(text || '').match(TOKEN_RE) || [];
+  let month = null;
+  const numbers = [];
+  for (const tok of tokens) {
+    const w = normaliseWord(tok);
+    const mi = PARSER_MONTHS.findIndex((names) => names.includes(w));
+    if (mi >= 0 && month === null) { month = mi + 1; continue; }
+    if (/^[0-9०-९౦-౯]+$/.test(tok)) numbers.push(toAsciiDigits(tok));
+  }
+  if (month !== null) {
+    let day = null;
+    let year = null;
+    for (const n of numbers) {
+      if (n.length === 4 && year === null) year = Number(n);
+      else if (n.length <= 2 && day === null) day = Number(n);
+    }
+    if (day !== null && year !== null && isRealDate(day, month, year)) return pad2(day) + '/' + pad2(month) + '/' + year;
+    return null;
+  }
+  // No month name: expect DD MM YYYY as numbers, or 8 digits spoken one by one.
+  if (numbers.length === 3 && numbers[2].length === 4) {
+    const [d, m, y] = numbers.map(Number);
+    return isRealDate(d, m, y) ? pad2(d) + '/' + pad2(m) + '/' + y : null;
+  }
+  const digits = parseSpokenNumber(text).digits;
+  if (digits.length === 8) {
+    const d = Number(digits.slice(0, 2));
+    const m = Number(digits.slice(2, 4));
+    const y = Number(digits.slice(4));
+    return isRealDate(d, m, y) ? pad2(d) + '/' + pad2(m) + '/' + y : null;
+  }
+  return null;
+}
+
+// ---------- Spell mode: one letter or digit at a time ----------
+
+const PARSER_LETTER_NAMES = {
+  A: ['a', 'ay', 'ए'], B: ['b', 'bee', 'be', 'बी'], C: ['c', 'see', 'sea', 'सी'],
+  D: ['d', 'dee', 'डी'], E: ['e', 'ee', 'ई'], F: ['f', 'ef', 'eff', 'एफ'],
+  G: ['g', 'gee', 'jee', 'जी'], H: ['h', 'aitch', 'edge', 'एच'], I: ['i', 'eye', 'आई'],
+  J: ['j', 'jay', 'जे'], K: ['k', 'kay', 'के'], L: ['l', 'el', 'एल'],
+  M: ['m', 'em', 'एम'], N: ['n', 'en', 'एन'], O: ['o', 'ओ'],
+  P: ['p', 'pee', 'पी'], Q: ['q', 'queue', 'cue', 'क्यू'], R: ['r', 'are', 'आर'],
+  S: ['s', 'es', 'एस'], T: ['t', 'tee', 'tea', 'टी'], U: ['u', 'you', 'यू'],
+  V: ['v', 'vee', 'वी'], W: ['w', 'डब्ल्यू'], X: ['x', 'ex', 'एक्स'],
+  Y: ['y', 'why', 'वाई'], Z: ['z', 'zed', 'zee', 'जेड'],
+};
+
+const PARSER_LETTER_LOOKUP = (() => {
+  const map = {};
+  for (const [letter, names] of Object.entries(PARSER_LETTER_NAMES)) {
+    for (const n of names) map[normaliseWord(n)] = letter;
+  }
+  return map;
+})();
+
+// One spelled item → "A", "7", " " or null.
+// mode: 'letters' (names), 'digits' (numbers) or 'mixed' (PAN).
+// "A for apple" → "A". "double you" → "W". "space" → " ".
+function parseSpellItem(text, mode) {
+  const raw = String(text || '').trim();
+  const words = raw.match(TOKEN_RE) || [];
+  if (!words.length) return null;
+  const first = normaliseWord(words[0]);
+
+  if (mode !== 'digits') {
+    if (['space', 'स्पेस', 'స్పేస్'].includes(first)) return ' ';
+    if ((first === 'double' || first === 'डबल') && words[1] && ['u', 'you', 'यू'].includes(normaliseWord(words[1]))) return 'W';
+    if (/^[a-z]$/.test(first)) return first.toUpperCase();
+    if (PARSER_LETTER_LOOKUP[first]) {
+      // "one" is a digit, not a letter; letter names never collide with digit words here.
+      return PARSER_LETTER_LOOKUP[first];
+    }
+  }
+  if (mode !== 'letters') {
+    const d = parseSpokenNumber(words.slice(0, 2).join(' ')).digits;
+    if (d.length >= 1) return d[0];
+  }
+  return null;
+}
+
+// "A B C D E 1 2 3 4 F" or "abcde1234f" → "ABCDE1234F" (letters and digits only).
+function parseLettersAndDigits(text) {
+  const compact = String(text || '').replace(/\s+/g, '');
+  if (/^[A-Za-z0-9]+$/.test(compact)) return compact.toUpperCase();
+  let out = '';
+  for (const tok of String(text || '').match(TOKEN_RE) || []) {
+    if (/^[A-Za-z0-9]+$/.test(tok)) { out += tok.toUpperCase(); continue; }
+    const item = parseSpellItem(tok, 'mixed');
+    if (item && item !== ' ') out += item;
+  }
+  return out;
+}
+
+// For Node-based tooling (not needed in the browser).
+if (typeof module !== 'undefined') {
+  module.exports = {
+    parseSpokenNumber, validateConsumerNumber, validateMobile, validateAadhaar, validatePan,
+    parseSpokenDate, parseSpellItem, parseLettersAndDigits, toAsciiDigits,
+  };
 }

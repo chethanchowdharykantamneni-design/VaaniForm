@@ -5,6 +5,8 @@
   --accent-fg: #000;
   --muted: #cfcfcf;
   --listen: #ff4d4d;
+  --ok: #4cd964;
+  --bad: #ff6b6b;
   --radius: 18px;
 }
 
@@ -19,11 +21,24 @@ html, body {
   line-height: 1.4;
 }
 
+.visually-hidden {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 .topbar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
   padding: 12px 16px;
   border-bottom: 2px solid #333;
 }
 .topbar h1 { margin: 0; font-size: 1.2rem; color: var(--accent); }
+.demo-tag { font-size: 0.8rem; color: var(--muted); }
 
 main {
   max-width: 560px;
@@ -31,7 +46,7 @@ main {
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
   min-height: calc(100vh - 60px);
 }
 
@@ -43,7 +58,8 @@ main {
   border: 3px solid var(--accent);
   border-radius: var(--radius);
   min-height: 3em;
-  white-space: pre-line;   /* lets a caption show a value and a question on two lines */
+  white-space: pre-line;   /* a value and a question on two lines */
+  overflow-wrap: anywhere;
 }
 
 .heard {
@@ -53,6 +69,7 @@ main {
   background: #1a1a1a;
   border-left: 6px solid var(--fg);
   border-radius: 8px;
+  overflow-wrap: anywhere;
 }
 
 .notice {
@@ -65,21 +82,28 @@ main {
   border-radius: 8px;
 }
 
-.heard[hidden], .notice[hidden], .screen[hidden] { display: none; }
+[hidden] { display: none !important; }
 
-.mic:disabled { background: #555; color: #ccc; cursor: not-allowed; }
+.muted { color: var(--muted); font-size: 1rem; margin: 0 0 8px; }
+
+/* ---------- Big buttons ---------- */
 
 .choices { display: flex; flex-direction: column; gap: 16px; }
+.choices.confirm { display: grid; grid-template-columns: 1fr 1fr; }
 
 .choice {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   width: 100%;
   min-height: 96px;
   padding: 16px;
-  font-size: 2rem;
+  font: inherit;
+  font-size: 1.8rem;
   font-weight: 700;
+  text-align: center;
+  text-decoration: none;
   color: var(--fg);
   background: #1a1a1a;
   border: 3px solid var(--fg);
@@ -87,15 +111,73 @@ main {
   cursor: pointer;
 }
 .choice span { font-size: 1rem; font-weight: 400; color: var(--muted); }
-.choice:focus-visible, .mic:focus-visible { outline: 4px solid var(--accent); outline-offset: 4px; }
-.choice[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--accent-fg);
-  border-color: var(--accent);
+.choice span.big { font-size: 1.8rem; font-weight: 700; color: var(--fg); }
+.choice.small { min-height: 64px; font-size: 1.2rem; }
+.choice:focus-visible, .mic:focus-visible, .commands button:focus-visible,
+.keypad button:focus-visible, .fingerprint:focus-visible, .file-choice:focus-within {
+  outline: 4px solid var(--accent);
+  outline-offset: 4px;
 }
+.choice[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .choice[aria-pressed="true"] span { color: var(--accent-fg); }
+.choice.yes { border-color: var(--ok); }
+.choice.no { border-color: var(--bad); }
 
-/* Demo form */
+/* ---------- Typing fallback ---------- */
+
+.fallback { display: flex; flex-direction: column; gap: 12px; }
+.fallback-text { display: flex; flex-direction: column; gap: 12px; }
+.fallback input {
+  width: 100%;
+  min-height: 72px;
+  padding: 12px 16px;
+  font: inherit;
+  font-size: 1.6rem;
+  color: var(--fg);
+  background: #111;
+  border: 3px solid var(--fg);
+  border-radius: 12px;
+}
+.keypad-display {
+  display: block;
+  padding: 12px 16px;
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  border: 3px solid var(--fg);
+  border-radius: 12px;
+  min-height: 1.6em;
+}
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.keypad button {
+  min-height: 76px;
+  font: inherit;
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--fg);
+  background: #1a1a1a;
+  border: 3px solid #888;
+  border-radius: 14px;
+  cursor: pointer;
+}
+.keypad .key-done { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+
+.spell-buffer {
+  margin: 0;
+  padding: 12px 16px;
+  font-size: 2.2rem;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-align: center;
+  border: 3px dashed var(--accent);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Forms ---------- */
+
 .form-card {
   padding: 16px;
   border: 3px solid var(--fg);
@@ -104,21 +186,105 @@ main {
 }
 .form-card h2 { margin: 0 0 12px; font-size: 1.2rem; color: var(--accent); }
 .fields { margin: 0; display: flex; flex-direction: column; gap: 12px; }
-.field {
-  padding: 10px 12px;
-  border: 2px solid #444;
-  border-radius: 10px;
-}
+.field { padding: 10px 12px; border: 2px solid #444; border-radius: 10px; }
 .field.active { border-color: var(--accent); border-width: 4px; }
 .field dt { font-size: 1rem; color: var(--muted); }
 .field dd { margin: 4px 0 0; font-size: 1.5rem; font-weight: 700; min-height: 1.4em; overflow-wrap: anywhere; }
 .field dd.digits { letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
 .field dd.preview { color: var(--muted); }
+.pw-row { display: block; font-size: 1.2rem; }
+.pw-label { font-weight: 400; color: var(--muted); }
+.password-dots { letter-spacing: 0.2em; }
 
-.confirm { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
-.confirm[hidden] { display: none; }
-.choice.yes { border-color: #4cd964; }
-.choice.no { border-color: #ff6b6b; }
+.paid-banner {
+  padding: 16px;
+  font-size: 1.6rem;
+  font-weight: 800;
+  text-align: center;
+  color: #000;
+  background: var(--ok);
+  border-radius: var(--radius);
+}
+
+/* Login confirm, standing in for a fingerprint */
+.fingerprint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 260px;
+  padding: 24px;
+  font: inherit;
+  font-size: 2rem;
+  font-weight: 800;
+  color: var(--accent-fg);
+  background: var(--accent);
+  border: none;
+  border-radius: 28px;
+  cursor: pointer;
+}
+.fingerprint svg { width: 110px; height: 110px; fill: currentColor; }
+.fingerprint small { font-size: 1rem; font-weight: 500; }
+
+/* Paper form photo */
+.file-choice { position: relative; }
+.ai-settings { border: 2px solid #444; border-radius: 12px; padding: 10px 14px; font-size: 1rem; }
+.ai-settings summary { cursor: pointer; color: var(--muted); }
+.ai-settings input {
+  width: 100%;
+  margin: 8px 0;
+  padding: 10px;
+  font: inherit;
+  color: var(--fg);
+  background: #111;
+  border: 2px solid var(--fg);
+  border-radius: 8px;
+}
+.ai-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* Answers placed over the photo */
+.overlay-wrap {
+  position: relative;
+  width: 100%;
+  border: 3px solid var(--fg);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+.overlay-wrap canvas { display: block; width: 100%; height: auto; }
+.overlay-answer {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+  font-size: clamp(9px, 2.6vw, 16px);
+  font-weight: 800;
+  line-height: 1;
+  color: #0b2f8a;
+  background: rgba(255, 244, 150, 0.55);
+  outline: 2px solid #0b2f8a;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.overlay-answer.blank { background: rgba(255, 255, 255, 0.2); outline-style: dashed; }
+
+/* ---------- Commands and microphone ---------- */
+
+.commands { display: flex; flex-wrap: wrap; gap: 10px; }
+.commands button {
+  flex: 1 1 30%;
+  min-height: 56px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--fg);
+  background: #111;
+  border: 2px solid #888;
+  border-radius: 12px;
+  cursor: pointer;
+}
 
 .mic-wrap {
   margin-top: auto;
@@ -126,8 +292,7 @@ main {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 12px 0 16px;
-  /* Keep the mic on screen at the bottom, even when the form is long. */
+  padding: 12px 0 calc(16px + env(safe-area-inset-bottom));
   position: sticky;
   bottom: 0;
   background: var(--bg);
@@ -145,6 +310,7 @@ main {
   cursor: pointer;
 }
 .mic svg { width: 64px; height: 64px; fill: currentColor; }
+.mic:disabled { background: #555; color: #ccc; cursor: not-allowed; }
 
 /* Pulsing ring while listening */
 .mic.listening { background: var(--listen); color: #fff; }
@@ -168,4 +334,4 @@ main {
   .mic.listening::before, .mic.listening::after { animation: none; transform: scale(1.2); opacity: 0.6; }
 }
 
-.mic-status { margin: 0; font-size: 1.1rem; color: var(--muted); }
+.mic-status { margin: 0; font-size: 1.1rem; color: var(--muted); text-align: center; }

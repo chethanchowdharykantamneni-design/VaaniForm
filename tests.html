@@ -3,18 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VaaniForm parser tests</title>
+  <title>VaaniForm tests</title>
   <style>
     body {
-      margin: 0;
-      padding: 16px;
-      background: #fff;
-      color: #111;
+      margin: 0; padding: 16px; background: #fff; color: #111;
       font-family: system-ui, -apple-system, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Telugu", sans-serif;
       font-size: 18px;
     }
     h1 { font-size: 1.4rem; margin: 0 0 8px; }
-    #total { font-size: 1.3rem; font-weight: 700; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; }
+    h2 { font-size: 1.1rem; margin: 20px 0 8px; }
+    #total { font-size: 1.3rem; font-weight: 700; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; background: #ddd; }
     #total.ok { background: #0a7a2f; color: #fff; }
     #total.bad { background: #b00020; color: #fff; }
     ol { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
@@ -22,74 +20,299 @@
     li.pass { background: #d7f5df; border-left: 8px solid #0a7a2f; }
     li.fail { background: #ffd9de; border-left: 8px solid #b00020; }
     .name { font-weight: 600; }
-    .detail { font-family: ui-monospace, Menlo, monospace; font-size: 0.9rem; margin-top: 4px; }
+    .detail { font-family: ui-monospace, Menlo, monospace; font-size: 0.85rem; margin-top: 4px; white-space: pre-wrap; }
+    #frames iframe { width: 380px; height: 760px; border: 1px solid #999; margin: 4px; }
   </style>
 </head>
 <body>
-  <h1>VaaniForm parser tests</h1>
+  <h1>VaaniForm tests</h1>
   <div id="total" role="status">Running…</div>
-  <ol id="results"></ol>
+  <h2>Parser</h2>
+  <ol id="unit"></ol>
+  <h2>Voice flows (scripted speech)</h2>
+  <ol id="flows"></ol>
+  <div id="frames"></div>
 
   <script src="parser.js"></script>
   <script>
-    const digitsOf = (text) => () => parseSpokenNumber(text).digits;
-
-    const tests = [
-      { name: '"nine eight seven six" → 9876', run: digitsOf('nine eight seven six'), expected: '9876' },
-      { name: '"double nine four" → 994', run: digitsOf('double nine four'), expected: '994' },
-      { name: '"triple zero five" → 0005', run: digitsOf('triple zero five'), expected: '0005' },
-      { name: '"98765 43210" → 9876543210', run: digitsOf('98765 43210'), expected: '9876543210' },
-      { name: 'Devanagari digits "९८७६५" → 98765', run: digitsOf('९८७६५'), expected: '98765' },
-      { name: 'Telugu digits "౯౮౭౬౫" → 98765', run: digitsOf('౯౮౭౬౫'), expected: '98765' },
-      { name: 'Hindi "एक दो तीन चार" → 1234', run: digitsOf('एक दो तीन चार'), expected: '1234' },
-      { name: 'Telugu "ఒకటి రెండు మూడు నాలుగు" → 1234', run: digitsOf('ఒకటి రెండు మూడు నాలుగు'), expected: '1234' },
-      { name: 'Hindi "डबल नौ चार" → 994', run: digitsOf('डबल नौ चार'), expected: '994' },
-      {
-        name: '"mera number nine eight सात హై" → 987, fillers ignored',
-        run: () => parseSpokenNumber('mera number nine eight सात హై'),
-        expected: { digits: '987', ignored: [] },
-      },
-      { name: 'Mixed "nine आठ ఏడు" → 987', run: digitsOf('nine आठ ఏడు'), expected: '987' },
-      {
-        name: '"mera consumer number nine eight" → 98, fillers ignored',
-        run: () => parseSpokenNumber('mera consumer number nine eight'),
-        expected: { digits: '98', ignored: [] },
-      },
-      { name: '"double" alone → empty digits', run: digitsOf('double'), expected: '' },
-      { name: 'validateConsumerNumber("987654321") (9 digits) → false', run: () => validateConsumerNumber('987654321'), expected: false },
-      { name: 'validateConsumerNumber("9876543210") (10 digits) → true', run: () => validateConsumerNumber('9876543210'), expected: true },
-      { name: 'validateMobile("5876543210") → false', run: () => validateMobile('5876543210'), expected: false },
-      { name: 'validateMobile("9876543210") → true', run: () => validateMobile('9876543210'), expected: true },
-    ];
-
     const show = (v) => JSON.stringify(v);
-    const list = document.getElementById('results');
     let passed = 0;
+    let total = 0;
 
-    for (const t of tests) {
-      let actual;
-      try { actual = t.run(); } catch (err) { actual = 'Error: ' + err.message; }
-      const ok = show(actual) === show(t.expected);
+    function report(listId, name, ok, detail) {
+      total++;
       if (ok) passed++;
-
       const li = document.createElement('li');
       li.className = ok ? 'pass' : 'fail';
-      const name = document.createElement('div');
-      name.className = 'name';
-      name.textContent = (ok ? '✓ PASS  ' : '✗ FAIL  ') + t.name;
-      li.appendChild(name);
-      if (!ok) {
-        const detail = document.createElement('div');
-        detail.className = 'detail';
-        detail.textContent = 'expected ' + show(t.expected) + ', actual ' + show(actual);
-        li.appendChild(detail);
+      li.dataset.test = name;
+      const n = document.createElement('div');
+      n.className = 'name';
+      n.textContent = (ok ? '✓ PASS  ' : '✗ FAIL  ') + name;
+      li.appendChild(n);
+      if (!ok && detail) {
+        const d = document.createElement('div');
+        d.className = 'detail';
+        d.textContent = detail;
+        li.appendChild(d);
       }
-      list.appendChild(li);
+      document.getElementById(listId).appendChild(li);
     }
 
-    const total = document.getElementById('total');
-    total.textContent = passed + ' of ' + tests.length + ' passed';
-    total.className = passed === tests.length ? 'ok' : 'bad';
+    // ---------- Parser unit tests ----------
+
+    const digitsOf = (text) => () => parseSpokenNumber(text).digits;
+    const unit = [
+      ['"nine eight seven six" → 9876', digitsOf('nine eight seven six'), '9876'],
+      ['(b) "double nine four" → 994', digitsOf('double nine four'), '994'],
+      ['"triple zero five" → 0005', digitsOf('triple zero five'), '0005'],
+      ['"98765 43210" → 9876543210', digitsOf('98765 43210'), '9876543210'],
+      ['Devanagari digits "९८७६५" → 98765', digitsOf('९८७६५'), '98765'],
+      ['Telugu digits "౯౮౭౬౫" → 98765', digitsOf('౯౮౭౬౫'), '98765'],
+      ['Hindi "एक दो तीन चार" → 1234', digitsOf('एक दो तीन चार'), '1234'],
+      ['Telugu "ఒకటి రెండు మూడు నాలుగు" → 1234', digitsOf('ఒకటి రెండు మూడు నాలుగు'), '1234'],
+      ['Hindi "डबल नौ चार" → 994', digitsOf('डबल नौ चार'), '994'],
+      ['Telugu "డబుల్ తొమ్మిది నాలుగు" → 994', digitsOf('డబుల్ తొమ్మిది నాలుగు'), '994'],
+      ['"mera number nine eight सात హై" → 987, fillers ignored', () => parseSpokenNumber('mera number nine eight सात హై'), { digits: '987', ignored: [] }],
+      ['Mixed "nine आठ ఏడు" → 987', digitsOf('nine आठ ఏడు'), '987'],
+      ['"mera consumer number nine eight" → 98', () => parseSpokenNumber('mera consumer number nine eight'), { digits: '98', ignored: [] }],
+      ['"double" alone → empty digits', digitsOf('double'), ''],
+      ['"nine banana eight" never guesses a digit', () => parseSpokenNumber('nine banana eight'), { digits: '98', ignored: ['banana'] }],
+      ['(c) validateConsumerNumber("987654321") (9 digits) → false', () => validateConsumerNumber('987654321'), false],
+      ['validateConsumerNumber("9876543210") → true', () => validateConsumerNumber('9876543210'), true],
+      ['validateMobile("5876543210") → false', () => validateMobile('5876543210'), false],
+      ['validateMobile("9876543210") → true', () => validateMobile('9876543210'), true],
+      ['parseSpokenDate("15 August 1960") → 15/08/1960', () => parseSpokenDate('15 August 1960'), '15/08/1960'],
+      ['parseSpokenDate("15 अगस्त 1960") → 15/08/1960', () => parseSpokenDate('15 अगस्त 1960'), '15/08/1960'],
+      ['parseSpokenDate("one five zero eight one nine six zero") → 15/08/1960', () => parseSpokenDate('one five zero eight one nine six zero'), '15/08/1960'],
+      ['parseSpokenDate("31 February 1960") → null', () => parseSpokenDate('31 February 1960'), null],
+      ['parseSpellItem("B for ball") → B', () => parseSpellItem('B for ball', 'letters'), 'B'],
+      ['parseSpellItem("double you") → W', () => parseSpellItem('double you', 'letters'), 'W'],
+      ['parseSpellItem("seven", digits) → 7', () => parseSpellItem('seven', 'digits'), '7'],
+      ['parseSpellItem("सात", digits) → 7', () => parseSpellItem('सात', 'digits'), '7'],
+      ['parseLettersAndDigits("abcde 1234 f") → ABCDE1234F', () => parseLettersAndDigits('abcde 1234 f'), 'ABCDE1234F'],
+      ['validatePan("ABCDE1234F") → true', () => validatePan('ABCDE1234F'), true],
+    ];
+    for (const [name, run, expected] of unit) {
+      let actual;
+      try { actual = run(); } catch (err) { actual = 'Error: ' + err.message; }
+      report('unit', name, show(actual) === show(expected), 'expected ' + show(expected) + ', actual ' + show(actual));
+    }
+
+    // ---------- Flow tests: the real app in an iframe with scripted speech ----------
+
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    async function waitFor(cond, what, timeout = 15000) {
+      const start = Date.now();
+      while (Date.now() - start < timeout) {
+        try { if (cond()) return; } catch (e) { /* not ready */ }
+        await sleep(20);
+      }
+      throw new Error('Timed out waiting for: ' + what);
+    }
+
+    function clearTestStorage() {
+      Object.keys(localStorage).filter((k) => k.startsWith('vaaniform-test.')).forEach((k) => localStorage.removeItem(k));
+    }
+
+    async function openApp(extra = '') {
+      clearTestStorage();
+      const frame = document.createElement('iframe');
+      frame.src = 'index.html?fakespeech&store=test&silence=250&idle=150' + extra;
+      document.getElementById('frames').appendChild(frame);
+      await new Promise((r) => { frame.onload = r; });
+      const w = frame.contentWindow;
+      return { frame, w, doc: w.document, fake: w.fakeSpeech, VF: w.VF, say: (...items) => w.fakeSpeech.queue.push(...items) };
+    }
+
+    const spokenText = (app) => app.fake.spoken.join('\n');
+    const visible = (el) => el && !el.closest('[hidden]') && el.offsetParent !== null;
+
+    const flows = [];
+    const flow = (name, fn) => flows.push({ name, fn });
+
+    flow('(a) Hindi flow completes by voice only', async (app) => {
+      app.say(
+        'हिंदी',
+        'मेरा बिजली का बिल भरना है',
+        'मेरा नाम राम कुमार है', 'हाँ',
+        'एक दो तीन चार पांच छह सात आठ नौ शून्य', 'हाँ',
+        'नौ आठ सात छह पांच चार तीन दो एक शून्य', 'हाँ',
+        'नहीं',          // no saved login
+        'हाँ',           // shall I pay?
+        'हाँ',           // save for next time?
+      );
+      await waitFor(() => app.VF.state.screen === 'done', 'the done screen');
+      const s = app.VF.state;
+      const saved = app.w.getSavedDetails();
+      const problems = [];
+      if (s.lang !== 'hi') problems.push('lang ' + s.lang);
+      if (!s.bill.paid) problems.push('not paid');
+      if (s.bill.name !== 'Ram Kumar') problems.push('name ' + s.bill.name);
+      if (s.bill.consumer !== '1234567890') problems.push('consumer ' + s.bill.consumer);
+      if (s.bill.mobile !== '9876543210') problems.push('mobile ' + s.bill.mobile);
+      if (!saved.name || saved.name.value !== 'Ram Kumar') problems.push('saved ' + JSON.stringify(saved));
+      if (!spokenText(app).includes('भुगतान हो गया (डेमो)')) problems.push('no payment line');
+      if (app.fake.heardLangs.some((l) => l !== 'hi-IN')) problems.push('listened in ' + app.fake.heardLangs.join(','));
+      return problems;
+    });
+
+    flow('(c) a 9-digit consumer number is rejected', async (app) => {
+      app.say('english', 'pay my electricity bill', 'Ravi', 'yes', 'nine eight seven six five four three two one');
+      await waitFor(() => spokenText(app).includes('I heard 9 digits. A consumer number has 10. Please say it again.'), 'the 9-digit message');
+      return app.VF.state.bill.consumer === '' ? [] : ['consumer was accepted: ' + app.VF.state.bill.consumer];
+    });
+
+    flow('(d) three silent tries switch to the keypad', async (app) => {
+      app.say('english', 'electricity bill', 'Ravi', 'yes', null, null, null);
+      await waitFor(() => visible(app.doc.getElementById('fallback-keypad')), 'the keypad');
+      const problems = [];
+      if ((spokenText(app).match(/I could not hear you/g) || []).length !== 3) problems.push('expected 3 "could not hear" lines');
+      // Type the number on the keypad.
+      for (const k of '9876543210') app.doc.querySelector('#keypad [data-key="' + k + '"]').click();
+      app.doc.getElementById('key-done').click();
+      await waitFor(() => app.VF.state.kind === 'confirm' && app.VF.state.bill.consumer === '9876543210', 'typed number to be read back');
+      return problems;
+    });
+
+    flow('(d) three silent tries at the name show a text box', async (app) => {
+      app.say('english', 'electricity bill', null, null, null);
+      await waitFor(() => visible(app.doc.getElementById('text-input')), 'the text box');
+      app.doc.getElementById('text-input').value = 'Ravi Kumar';
+      app.doc.getElementById('text-done').click();
+      await waitFor(() => app.VF.state.bill.name === 'Ravi Kumar', 'typed name');
+      return [];
+    });
+
+    flow('(e) the password is never spoken, shown or stored in plain text', async (app) => {
+      const secret = 'S3cret!pw';
+      await app.w.saveLogin({ key: 'home', username: 'ravi.home', password: secret });
+      app.say('english', 'bill', 'Ravi', 'yes',
+        'nine eight seven six five four three two one zero', 'yes',
+        'nine eight seven six five four three two one zero', 'yes',
+        'home');
+      await waitFor(() => app.VF.state.kind === 'tap', 'the Confirm button');
+      app.doc.getElementById('btn-fingerprint').click();
+      await waitFor(() => app.VF.state.bill.login && app.VF.state.kind === 'confirm', 'login filled and review');
+      const problems = [];
+      const dots = app.doc.getElementById('value-password').textContent;
+      if (dots !== '●'.repeat(secret.length)) problems.push('dots: ' + dots);
+      if (spokenText(app).includes(secret)) problems.push('spoken');
+      if (app.doc.documentElement.outerHTML.includes(secret)) problems.push('in the page');
+      if ([...app.doc.querySelectorAll('input')].some((i) => i.value.includes(secret))) problems.push('in an input');
+      if (Object.keys(localStorage).some((k) => (localStorage.getItem(k) || '').includes(secret))) problems.push('in localStorage');
+      if (JSON.stringify(app.VF.state).includes(secret)) problems.push('in app state');
+      return problems;
+    });
+
+    flow('(f) a paper-form photo gives a field list, asked one by one', async (app) => {
+      app.say('english', 'fill a paper form', 'sample', 'yes', 'yes', 'for me',
+        'Sita Devi', 'yes',
+        'yes', 'Rama Rao', 'yes',              // "Is this box father's or spouse's name?" then the answer
+        '15 August 1960', 'yes',
+        'female',
+        '9876543210', 'yes',
+        '2345 6789 0123', 'yes',
+        'skip',                                // PAN (optional)
+        '12 Gandhi Road Vijayawada', 'yes',
+        'skip',                                // nominee (optional)
+        'yes');                                // make the PDF
+      await waitFor(() => visible(app.doc.getElementById('pdf-link')), 'the PDF link', 25000);
+      const p = app.VF.state.paper;
+      const problems = [];
+      const expectedOrder = ['full_name', 'relative_name', 'dob', 'gender', 'mobile', 'aadhaar', 'pan', 'address', 'nominee'];
+      if (show(p.asked) !== show(expectedOrder)) problems.push('asked ' + show(p.asked));
+      const spoken = spokenText(app);
+      const questions = ['Please say the full name.', "Is this box father's or spouse's name?", 'Please say the date of birth.',
+        'Choose the gender', 'Please say the mobile number.', 'Please say the Aadhaar number.', 'Please say the PAN.',
+        'Please say the address.', 'Please say the nominee name.', 'This box is for the signature.', 'This box is for a photo.'];
+      let at = 0;
+      for (const q of questions) {
+        const i = spoken.indexOf(q, at);
+        if (i < 0) { problems.push('not asked in order: ' + q); break; }
+        at = i;
+      }
+      if (!spoken.includes('I think this is a Savings Bank Account Opening Form. Is that right?')) problems.push('form name not confirmed');
+      if (!spoken.includes('A nominee is the person')) problems.push('nominee not explained');
+      if (p.answers.dob !== '15/08/1960') problems.push('dob ' + p.answers.dob);
+      if (p.answers.gender !== 'Female') problems.push('gender ' + p.answers.gender);
+      if (p.answers.signature !== '' || p.answers.photo !== '') problems.push('signature/photo not blank');
+      if (p.answers.pan !== '' || p.answers.nominee !== '') problems.push('skipped boxes not blank');
+      const aadhaarTag = app.doc.querySelector('.overlay-answer[data-field="aadhaar"]');
+      if (!aadhaarTag || aadhaarTag.textContent !== 'XXXX XXXX 0123') problems.push('aadhaar overlay: ' + (aadhaarTag && aadhaarTag.textContent));
+      if (app.doc.documentElement.outerHTML.includes('234567890123')) problems.push('full aadhaar in the page');
+      if (!(p.pdfSize > 1000)) problems.push('pdf size ' + p.pdfSize);
+      app.say('done');
+      await waitFor(() => app.VF.state.screen === 'done', 'finish');
+      if (app.VF.state.paper !== null) problems.push('photo not deleted');
+      if (!spokenText(app).includes('The photo is deleted.')) problems.push('no deletion message');
+      return problems;
+    });
+
+    flow('"no" to a number re-asks only the wrong part', async (app) => {
+      app.say('english', 'bill', 'Ravi', 'yes', 'one two three four five six seven eight nine zero', 'no', 'first', 'five four three two one');
+      await waitFor(() => app.VF.state.kind === 'confirm' && app.VF.state.bill.consumer === '5432167890', 'the corrected number');
+      return [];
+    });
+
+    flow('low confidence asks "Did you say …?" first', async (app) => {
+      app.say('english', 'bill', { text: 'Ravi', confidence: 0.4 });
+      await waitFor(() => spokenText(app).includes('Did you say Ravi?'), '"Did you say Ravi?"');
+      return [];
+    });
+
+    flow('commands: repeat, go back, help', async (app) => {
+      app.say('english', 'bill', 'repeat', 'help', 'go back');
+      await waitFor(() => app.VF.state.kind === 'choice' && (spokenText(app).match(/What would you like to do\?/g) || []).length === 2, 'back at the task question');
+      const spoken = spokenText(app);
+      const problems = [];
+      if ((spoken.match(/What is your name\?/g) || []).length < 3) problems.push('name not repeated');
+      if (!spoken.includes('You can say: repeat, go back')) problems.push('no help');
+      return problems;
+    });
+
+    flow('saved details come back under "my name"', async (app) => {
+      app.w.saveDetails({ name: 'Ravi Kumar', consumer: '1234567890' });
+      app.say('english', 'bill', 'my name', 'yes', 'my consumer number');
+      await waitFor(() => app.VF.state.bill.consumer === '1234567890' && app.VF.state.kind === 'confirm', 'saved consumer number');
+      return app.VF.state.bill.name === 'Ravi Kumar' ? [] : ['name ' + app.VF.state.bill.name];
+    });
+
+    flow('spell mode echoes each letter', async (app) => {
+      app.say('english', 'bill', 'spell', 'R', 'A', 'M', 'U', 'done');
+      await waitFor(() => app.VF.state.bill.name === 'Ramu', 'spelled name');
+      return [];
+    });
+
+    flow('microphone denied switches to tap-only mode', async (app) => {
+      await waitFor(() => app.VF.state.micAvailable === false, 'mic marked unavailable');
+      app.doc.querySelector('[data-lang="en"]').click();
+      await waitFor(() => app.doc.querySelector('#choices [data-option="bill"]'), 'task buttons');
+      app.doc.querySelector('#choices [data-option="bill"]').click();
+      await waitFor(() => visible(app.doc.getElementById('text-input')), 'the text box without waiting for tries');
+      return [];
+    }, '&denymic');
+
+    (async () => {
+      for (const f of flows) {
+        let problems;
+        let app;
+        try {
+          app = await openApp(f.name.startsWith('microphone denied') ? '&denymic' : '');
+          problems = await f.fn(app);
+        } catch (err) {
+          problems = [err.message];
+        }
+        const detail = problems.join('\n') + (app ? '\n--- spoken ---\n' + app.fake.spoken.slice(-12).join('\n') : '');
+        report('flows', f.name, problems.length === 0, detail);
+        if (app && problems.length === 0) app.frame.remove();
+      }
+      clearTestStorage();
+      const el = document.getElementById('total');
+      el.textContent = passed + ' of ' + total + ' passed';
+      el.className = passed === total ? 'ok' : 'bad';
+      window.TEST_DONE = { passed, total };
+    })();
   </script>
 </body>
 </html>

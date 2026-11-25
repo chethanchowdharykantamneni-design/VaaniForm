@@ -436,6 +436,63 @@ const I18N = {
   aiModeMock: { hi: 'अभी: डेमो रीडर (कोई की नहीं)', te: 'ఇప్పుడు: డెమో రీడర్ (కీ లేదు)', en: 'Now: demo reader (no key)' },
   aiModeLive: { hi: 'अभी: AI रीडर चालू', te: 'ఇప్పుడు: AI రీడర్ ఆన్', en: 'Now: AI reader on' },
 
+  // ---------- Chat ----------
+  greeting: {
+    hi: 'नमस्ते! बताइए क्या करना है, या फ़ॉर्म या फ़ोटो जोड़ने के लिए + दबाएँ। मैं कागज़ के फ़ॉर्म भर सकता हूँ और डेमो बिजली बिल भर सकता हूँ।',
+    te: 'నమస్తే! ఏమి కావాలో చెప్పండి, లేదా ఫారం లేదా ఫోటో జోడించడానికి + నొక్కండి. నేను కాగితం ఫారాలు నింపగలను, డెమో కరెంట్ బిల్లు కట్టగలను.',
+    en: 'Hello! Tell me what you need, or tap + to add a form or photo. I can fill paper forms and pay a demo electricity bill.',
+  },
+  speakLabel: { hi: 'मैं बोलता हूँ', te: 'నేను మాట్లాడేది', en: 'I speak' },
+  showLabel: { hi: 'दिखाएँ', te: 'చూపించు', en: 'Show in' },
+  settings: { hi: 'सेटिंग', te: 'సెట్టింగ్స్', en: 'Settings' },
+  close: { hi: 'बंद करें', te: 'మూసివేయి', en: 'Close' },
+  plusLabel: { hi: 'फ़ॉर्म या फ़ोटो जोड़ें', te: 'ఫారం లేదా ఫోటో జోడించండి', en: 'Add a form or photo' },
+  menuCamera: { hi: 'फ़ोटो लें', te: 'ఫోటో తీయండి', en: 'Take a photo' },
+  menuUpload: { hi: 'फ़ोटो या PDF अपलोड करें', te: 'ఫోటో లేదా PDF అప్‌లోడ్', en: 'Upload a photo or PDF' },
+  menuSample: { hi: 'नमूना फ़ॉर्म आज़माएँ', te: 'నమూనా ఫారం ప్రయత్నించండి', en: 'Try a sample form' },
+  menuBill: { hi: 'बिजली बिल भरें (डेमो)', te: 'కరెంట్ బిల్లు (డెమో)', en: 'Pay electricity bill (demo)' },
+  send: { hi: 'भेजें', te: 'పంపు', en: 'Send' },
+  replay: { hi: 'फिर से सुनें', te: 'మళ్ళీ వినండి', en: 'Play again' },
+  thinking: { hi: 'सोच रहा हूँ…', te: 'ఆలోచిస్తున్నాను…', en: 'Thinking…' },
+  typeOrSpeak: { hi: 'लिखें या माइक दबाएँ', te: 'టైప్ చేయండి లేదా మైక్ నొక్కండి', en: 'Type, or tap the mic' },
+  aiError: {
+    hi: 'AI अभी जवाब नहीं दे रहा। अब मैं खुद एक-एक सवाल पूछूँगा।',
+    te: 'AI ఇప్పుడు జవాబు ఇవ్వడం లేదు. ఇక నేనే ఒక్కో ప్రశ్న అడుగుతాను.',
+    en: 'The AI is not answering right now. I will ask the questions myself.',
+  },
+  translationNeedsKey: {
+    hi: 'दूसरी भाषा में अनुवाद के लिए AI की चाहिए (⚙ सेटिंग)।',
+    te: 'వేరే భాషలోకి అనువాదానికి AI కీ కావాలి (⚙ సెట్టింగ్స్).',
+    en: 'Translating into another language needs the AI key (⚙ Settings).',
+  },
+  pdfNeedsKey: {
+    hi: 'PDF पढ़ने के लिए AI की चाहिए। कृपया फ़ॉर्म की फ़ोटो लें।',
+    te: 'PDF చదవడానికి AI కీ కావాలి. దయచేసి ఫారం ఫోటో తీయండి.',
+    en: 'To read a PDF I need the AI key. Please take a photo of the form instead.',
+  },
+  askPaperChat: {
+    hi: 'फ़ॉर्म की फ़ोटो लेने या अपलोड करने के लिए + दबाएँ। या आज़माने के लिए "नमूना" कहें।',
+    te: 'ఫారం ఫోటో తీయడానికి లేదా అప్‌లోడ్ చేయడానికి + నొక్కండి. లేదా ప్రయత్నించడానికి "నమూనా" అనండి.',
+    en: 'Tap + to take a photo of the form or upload it. Or say "sample" to try a sample form.',
+  },
+  askConsentAi: {
+    hi: 'क्या मैं यह फ़ॉर्म और आपके जवाब AI को भेजूँ, ताकि वह सवाल पूछ सके? आधार, पैन और खाता नंबर इसी फ़ोन पर रहेंगे। काम खत्म होने पर फ़ोटो मिटा दी जाएगी।',
+    te: 'ప్రశ్నలు అడగడానికి ఈ ఫారం, మీ జవాబులను AIకి పంపనా? ఆధార్, పాన్, ఖాతా నంబర్లు ఈ ఫోన్‌లోనే ఉంటాయి. పని అయ్యాక ఫోటో తొలగిస్తాను.',
+    en: 'May I send this form and your answers to the AI so it can ask you the questions? Aadhaar, PAN and account numbers stay on this phone. The photo is deleted when you finish.',
+  },
+  photoDeletedBubble: { hi: '(फ़ोटो मिटा दी गई)', te: '(ఫోటో తొలగించబడింది)', en: '(photo deleted)' },
+  answerSheetTitle: { hi: 'जवाब: {title}', te: 'జవాబులు: {title}', en: 'Answers for: {title}' },
+  answerSheetNote: {
+    hi: 'इन जवाबों को फ़ॉर्म में लिखें और खुद हस्ताक्षर करें।',
+    te: 'ఈ జవాబులను ఫారంలో రాసి, మీరే సంతకం చేయండి.',
+    en: 'Copy these answers onto the form and sign it yourself.',
+  },
+  pdfAnswersIntro: {
+    hi: 'सारे जवाब तैयार हैं। क्या मैं जवाबों की पीडीएफ़ बनाऊँ?',
+    te: 'జవాబులన్నీ సిద్ధం. జవాబుల పీడీఎఫ్ తయారు చేయనా?',
+    en: 'All the answers are ready. Shall I make a PDF of the answers?',
+  },
+
   digitWords: {
     hi: ['शून्य', 'एक', 'दो', 'तीन', 'चार', 'पाँच', 'छह', 'सात', 'आठ', 'नौ'],
     te: ['సున్నా', 'ఒకటి', 'రెండు', 'మూడు', 'నాలుగు', 'ఐదు', 'ఆరు', 'ఏడు', 'ఎనిమిది', 'తొమ్మిది'],

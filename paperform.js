@@ -1,24 +1,9 @@
-// VaaniForm — paper forms: photo check, form reading (AI or mock), masking, overlay and PDF.
+// VaaniForm — paper forms: photo check, sample form and mock reader, masking, overlay and PDF.
 // No DOM state lives here; app.js owns the flow.
 
 const PAPER = {
-  model: 'claude-opus-5-5',
-  apiUrl: 'https://api.anthropic.com/v1/messages',
-  keyStorage: 'vaaniform.apiKey',   // sessionStorage only: gone when the tab closes
   blurThreshold: 40,                // variance of the Laplacian below this = blurry
 };
-
-// ---------- API key (kept for this tab only) ----------
-
-function getApiKey() {
-  try { return sessionStorage.getItem(PAPER.keyStorage) || ''; } catch (e) { return ''; }
-}
-function setApiKey(key) {
-  try {
-    if (key) sessionStorage.setItem(PAPER.keyStorage, key.trim());
-    else sessionStorage.removeItem(PAPER.keyStorage);
-  } catch (e) { /* storage blocked */ }
-}
 
 // ---------- Sensitive numbers ----------
 
@@ -26,7 +11,8 @@ const SENSITIVE_TYPES = new Set(['aadhaar', 'pan', 'account']);
 
 function isSensitive(field) {
   if (SENSITIVE_TYPES.has(field.type)) return true;
-  return /aadha?ar|आधार|ఆధార్|\bpan\b|पैन|పాన్|account|खाता|ఖాతా/i.test(field.label + ' ' + (field.label_local || ''));
+  const local = field.label_local && typeof field.label_local === 'object' ? Object.values(field.label_local).join(' ') : field.label_local || '';
+  return /aadha?ar|आधार|ఆధార్|\bpan\b|पैन|పాన్|account|खाता|ఖాతా/i.test(field.label + ' ' + local);
 }
 
 // Keep only the last 4 characters: "123456789012" → "XXXX XXXX 9012".
@@ -207,59 +193,6 @@ function mockReadForm() {
   return JSON.parse(JSON.stringify(MOCK_FORM));
 }
 
-// ---------- AI reader ----------
-
-const FORM_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['readable', 'title', 'title_local', 'language', 'fields'],
-  properties: {
-    readable: { type: 'boolean' },
-    title: { type: 'string' },
-    title_local: { type: 'string' },
-    language: { type: 'string' },
-    fields: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['id', 'label', 'label_local', 'type', 'required', 'options', 'options_local', 'help_local', 'confidence', 'box'],
-        properties: {
-          id: { type: 'string' },
-          label: { type: 'string' },
-          label_local: { type: 'string' },
-          type: { type: 'string', enum: ['text', 'number', 'phone', 'date', 'choice', 'checkbox', 'aadhaar', 'pan', 'account', 'signature', 'photo'] },
-          required: { type: 'boolean' },
-          options: { type: 'array', items: { type: 'string' } },
-          options_local: { type: 'array', items: { type: 'string' } },
-          help_local: { type: 'string' },
-          confidence: { type: 'number' },
-          box: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['x', 'y', 'w', 'h'],
-            properties: { x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } },
-          },
-        },
-      },
-    },
-  },
-};
-
-function readerPrompt(langName) {
-  return [
-    'This is a photo of a paper form from India. List the boxes a person must fill in, top to bottom.',
-    'For each box give: a short id; the printed label; label_local, the label in ' + langName + ' in simple everyday words;',
-    'type; required (true if marked with * or "required"); options and options_local for choice boxes (else empty arrays);',
-    'help_local: ONE simple sentence in ' + langName + ' explaining the box only if it uses a hard term such as nominee, IFSC, PAN or KYC, else an empty string;',
-    'confidence from 0 to 1 that you read the label correctly; box as fractions (0 to 1) of the image width and height for the writing area.',
-    'Use type aadhaar, pan or account for those numbers, signature and photo for signature and photograph boxes.',
-    'title is the form name; title_local is that name in ' + langName + '.',
-    'Never copy any handwriting or values already written on the form. Return labels only.',
-    'Set readable to false, with an empty fields list, if the photo is too blurry, too dark or cut off to read.',
-  ].join(' ');
-}
-
 // Resize and encode the photo as JPEG base64 (no "data:" prefix).
 function photoToJpegBase64(source, maxSide = 1600, quality = 0.85) {
   const scale = Math.min(1, maxSide / Math.max(source.width, source.height));
@@ -268,66 +201,6 @@ function photoToJpegBase64(source, maxSide = 1600, quality = 0.85) {
   c.height = Math.round(source.height * scale);
   c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', quality).split(',')[1];
-}
-
-// Ask Claude to read the form. Plain fetch: this app has no build step for the SDK.
-// Returns the parsed form JSON, or throws.
-async function aiReadForm(source, lang, apiKey) {
-  const langName = { hi: 'Hindi', te: 'Telugu', en: 'simple English' }[lang] || 'simple English';
-  const body = {
-    model: PAPER.model,
-    max_tokens: 16000,
-    fallbacks: 'default',
-    output_config: { format: { type: 'json_schema', schema: FORM_SCHEMA } },
-    messages: [{
-      role: 'user',
-      content: [
-        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: photoToJpegBase64(source) } },
-        { type: 'text', text: readerPrompt(langName) },
-      ],
-    }],
-  };
-  const res = await fetch(PAPER.apiUrl, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2026-10-21',
-      'anthropic-beta': 'server-side-fallback-2026-07-01',
-      'anthropic-dangerous-direct-browser-access': 'true',
-    },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error('Form reader error ' + res.status);
-  const msg = await res.json();
-  if (msg.stop_reason === 'refusal') throw new Error('The form reader declined this photo');
-  const text = (msg.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
-  const form = JSON.parse(text);
-  // Local labels come back as plain strings: wrap them to match the mock's shape.
-  return normaliseAiForm(form, lang);
-}
-
-function normaliseAiForm(form, lang) {
-  const wrap = (s, fallback) => ({ [lang]: s || fallback, en: fallback || s });
-  return {
-    readable: Boolean(form.readable),
-    title: form.title,
-    title_local: wrap(form.title_local, form.title),
-    language: form.language,
-    fields: (form.fields || []).map((f, i) => ({
-      id: f.id || 'field_' + i,
-      label: f.label,
-      label_local: wrap(f.label_local, f.label),
-      type: f.type,
-      required: Boolean(f.required),
-      confidence: typeof f.confidence === 'number' ? f.confidence : 1,
-      options: f.options || [],
-      options_local: f.options && f.options.length ? wrap(f.options_local && f.options_local.length ? f.options_local : f.options, f.options) : undefined,
-      option_words: (f.options || []).map((o, k) => [o, (f.options_local || [])[k]].filter(Boolean)),
-      help_local: f.help_local ? wrap(f.help_local, f.help_local) : undefined,
-      box: f.box,
-    })),
-  };
 }
 
 // ---------- Overlay and PDF ----------
@@ -406,4 +279,34 @@ function canvasToPdfBlob(canvas) {
   push(table);
   push('trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n');
   return new Blob(parts, { type: 'application/pdf' });
+}
+
+// For a PDF upload there is no photo to write on: draw a page listing the answers
+// (full values, for copying onto the form), with blank lines for signature and photo.
+function composeAnswerSheet(title, rows, note) {
+  const W = 1240;
+  const lineH = 64;
+  const H = 260 + rows.length * lineH + 120;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#000';
+  ctx.font = 'bold 44px sans-serif';
+  ctx.fillText(title, 60, 100, W - 120);
+  ctx.font = '28px sans-serif';
+  ctx.fillText(note, 60, 160, W - 120);
+  let y = 250;
+  for (const r of rows) {
+    ctx.font = '26px sans-serif';
+    ctx.fillStyle = '#444';
+    ctx.fillText(r.label, 60, y, 440);
+    ctx.font = 'bold 30px sans-serif';
+    ctx.fillStyle = '#0b2f8a';
+    ctx.fillText(r.value || '', 520, y, W - 580);
+    ctx.strokeStyle = '#bbb';
+    ctx.beginPath(); ctx.moveTo(520, y + 14); ctx.lineTo(W - 60, y + 14); ctx.stroke();
+    y += lineH;
+  }
+  return c;
 }

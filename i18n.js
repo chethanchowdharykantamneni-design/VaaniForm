@@ -25,6 +25,21 @@ const I18N = {
     te: 'మైక్రోఫోన్ అందుబాటులో లేదు. బటన్లు, కీప్యాడ్‌తో నింపవచ్చు.',
     en: 'The microphone is not available. You can use the buttons and keypad instead.',
   },
+  micDenied: {
+    hi: 'माइक्रोफ़ोन की अनुमति बंद है। कृपया Chrome सेटिंग में जाकर अनुमति दें (एड्रेस बार में ताले/जानकारी आइकन पर टैप करें → अनुमतियाँ → माइक्रोफ़ोन → अनुमति दें)।',
+    te: 'మైక్రోఫోన్ అనుమతి బ్లాక్ చేయబడింది. దయచేసి Chrome సెట్టింగ్స్‌లో అనుమతి ఇవ్వండి (అడ్రస్ బార్‌లోని లాక్/సమాచారం ఐకాన్ నొక్కండి → అనుమతులు → మైక్రోఫోన్ → అనుమతించు).',
+    en: 'Microphone access is blocked. Please enable it in Chrome settings (tap the lock/site icon in the address bar → Permissions → Microphone → Allow).',
+  },
+  micTryAgain: {
+    hi: 'माइक फिर से जाँचें',
+    te: 'మైక్ మళ్ళీ తనిఖీ చేయండి',
+    en: 'Try microphone again',
+  },
+  micInsecure: {
+    hi: 'माइक चलाने के लिए HTTPS या localhost ज़रूरी है। अभी आप बटन और टाइप से भर सकते हैं।',
+    te: 'మైక్ పనిచేయడానికి HTTPS లేదా localhost అవసరం. మీరు బటన్లు, టైపింగ్‌తో నింపవచ్చు.',
+    en: 'Microphone access requires HTTPS or localhost. You can use buttons and typing instead.',
+  },
   needsInternet: {
     hi: 'आवाज़ पहचानने के लिए इंटरनेट चाहिए। आप टाइप भी कर सकते हैं।',
     te: 'మాట గుర్తించడానికి ఇంటర్నెట్ కావాలి. మీరు టైప్ కూడా చేయవచ్చు.',
@@ -578,6 +593,31 @@ const I18N = {
   replay: { hi: 'फिर से सुनें', te: 'మళ్ళీ వినండి', en: 'Play again' },
   thinking: { hi: 'सोच रहा हूँ…', te: 'ఆలోచిస్తున్నాను…', en: 'Thinking…' },
   typeOrSpeak: { hi: 'लिखें या माइक दबाएँ', te: 'టైప్ చేయండి లేదా మైక్ నొక్కండి', en: 'Type, or tap the mic' },
+  aiUnavailable: {
+    hi: 'मैं अभी इस दस्तावेज़ का विश्लेषण नहीं कर सकता। आप फिर से कोशिश कर सकते हैं।',
+    te: 'నేను ఇప్పుడు ఈ పత్రాన్ని విశ్లేషించలేకపోతున్నాను. మీరు మళ్ళీ ప్రయత్నించవచ్చు.',
+    en: 'I cannot analyse this document right now. You can try again.',
+  },
+  useSampleInstead: {
+    hi: 'नमूना फ़ॉर्म आज़माएँ',
+    te: 'నమూనా ఫారం వాడండి',
+    en: 'Use sample form',
+  },
+  aiProxyNote: {
+    hi: 'सुरक्षा नोट: ब्राउज़र में API की केवल स्थानीय डेमो के लिए है। प्रोडक्शन के लिए सुरक्षित बैकएंड प्रॉक्सी ज़रूरी है।',
+    te: 'భద్రతా గమనిక: బ్రౌజర్ API కీ లోకల్ డెమో కోసం మాత్రమే. ప్రొడక్షన్‌కు సురక్షిత బ్యాకెండ్ ప్రాక్సీ అవసరం.',
+    en: 'Security note: browser API keys are for local demo only. Production deployment requires a secure backend or serverless proxy.',
+  },
+  loginSimulatedNote: {
+    hi: 'डेमो लॉगिन पुष्टि: कोई असली पासवर्ड या बैंकिंग जानकारी सहेजी नहीं जाती।',
+    te: 'డెమో లాగిన్ నిర్ధారణ: అసలు పాస్‌వర్డ్‌లు లేదా బ్యాంక్ వివరాలు దాచబడవు.',
+    en: 'Simulated login confirmation only. No real passwords or banking credentials are stored.',
+  },
+  voiceCaptionLabel: {
+    hi: 'सहायक:',
+    te: 'సహాయకుడు:',
+    en: 'Assistant:',
+  },
   aiError: {
     hi: 'AI अभी जवाब नहीं दे रहा। अब मैं खुद एक-एक सवाल पूछूँगा।',
     te: 'AI ఇప్పుడు జవాబు ఇవ్వడం లేదు. ఇక నేనే ఒక్కో ప్రశ్న అడుగుతాను.',

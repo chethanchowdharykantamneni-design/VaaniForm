@@ -193,6 +193,20 @@ function mockReadForm() {
   return JSON.parse(JSON.stringify(MOCK_FORM));
 }
 
+// Validate a parsed/detected form definition before presenting it to the user.
+function validateFormDefinition(form) {
+  if (!form || typeof form !== 'object') return false;
+  if (!form.readable || typeof form.title !== 'string' || !form.title.trim()) return false;
+  if (!Array.isArray(form.fields) || !form.fields.length) return false;
+  for (const f of form.fields) {
+    if (!f || typeof f.id !== 'string' || !f.id.trim()) return false;
+    if (typeof f.label !== 'string' || !f.label.trim()) return false;
+    if (typeof f.type !== 'string') return false;
+    if (f.type === 'choice' && (!Array.isArray(f.options) || !f.options.length)) return false;
+  }
+  return true;
+}
+
 // Resize and encode the photo as JPEG base64 (no "data:" prefix).
 function photoToJpegBase64(source, maxSide = 1600, quality = 0.85) {
   const scale = Math.min(1, maxSide / Math.max(source.width, source.height));
@@ -206,7 +220,8 @@ function photoToJpegBase64(source, maxSide = 1600, quality = 0.85) {
 // ---------- Overlay and PDF ----------
 
 // Draw the photo with the answers written in their boxes (full values: this is the
-// copy the person prints and submits). Adds a footer line under the form.
+// copy the person prints and submits). Signature and photograph boxes stay blank.
+// Adds a footer line under the form.
 function composeFilledForm(source, fields, answers, footer) {
   const scale = Math.min(1, 1600 / source.width);
   const W = Math.round(source.width * scale);
@@ -220,6 +235,7 @@ function composeFilledForm(source, fields, answers, footer) {
   ctx.fillStyle = '#0b2f8a';
   ctx.textBaseline = 'middle';
   for (const f of fields) {
+    if (f.type === 'signature' || f.type === 'photo') continue;
     const v = answers[f.id];
     if (!v || !f.box) continue;
     const x = f.box.x * W + 8;

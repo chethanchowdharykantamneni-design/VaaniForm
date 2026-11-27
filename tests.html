@@ -91,6 +91,9 @@
       ['parseSpellItem("सात", digits) → 7', () => parseSpellItem('सात', 'digits'), '7'],
       ['parseLettersAndDigits("abcde 1234 f") → ABCDE1234F', () => parseLettersAndDigits('abcde 1234 f'), 'ABCDE1234F'],
       ['validatePan("ABCDE1234F") → true', () => validatePan('ABCDE1234F'), true],
+      ['Grouped English "ninety eight twenty five" → 9825', digitsOf('ninety eight twenty five'), '9825'],
+      ['Grouped Telugu "నలభై ఐదు" → 45', digitsOf('నలభై ఐదు'), '45'],
+      ['Grouped Hindi "पचास दस" → 5010', digitsOf('पचास दस'), '5010'],
     ];
     for (const [name, run, expected] of unit) {
       let actual;
@@ -426,17 +429,159 @@
       return problems;
     }, '&voice=off');
 
-    flow('microphone denied switches to tap-only mode', async (app) => {
+    flow('(k) microphone denied switches to tap-only mode', async (app) => {
       start(app);
       await waitFor(() => app.VF.state.micAvailable === false, 'mic marked unavailable');
+      const problems = [];
+      if (app.VF.micManager.getState() !== 'permission-denied') problems.push('state ' + app.VF.micManager.getState());
+      if (app.fake.listens !== 0) problems.push('unexpected listens ' + app.fake.listens);
+      if (!visible($$(app, '#notice')) || !$$(app, '#notice').textContent.includes('Chrome')) problems.push('no Chrome settings instruction');
+      if (!visible($$(app, '#btn-mic-retry'))) problems.push('no mic retry button');
       $$(app, '.lang-pick[data-lang="en"]').click();
       await waitFor(() => app.VF.state.spec.id === 'greet', 'home');
       $$(app, '#s-home [data-option="bill"]').click();
       await waitFor(() => app.VF.state.spec.field === 'name' && visible($$(app, '#type-form')), 'the name question with a text box');
       typeAndSend(app, 'Ravi');
       await waitFor(() => app.VF.state.kind === 'confirm', 'typed name confirmed');
-      return [];
+      if (app.fake.listens !== 0) problems.push('listens incremented after denial: ' + app.fake.listens);
+      return problems;
     }, '&denymic');
+
+    flow('(g) switching between questions does not repeatedly request mic permission', async (app) => {
+      app.say('english', 'bill', 'Ravi', 'yes', '1234567890', 'yes', '9876543210');
+      start(app);
+      await waitFor(() => app.VF.state.kind === 'confirm' && app.VF.state.bill.mobile === '9876543210', 'mobile confirm');
+      const problems = [];
+      if (app.VF.micManager.permissionRequestCount > 1) problems.push('permission requested ' + app.VF.micManager.permissionRequestCount + ' times');
+      if (app.VF.voiceManager.recognitionCreations !== 1) problems.push('recognition created ' + app.VF.voiceManager.recognitionCreations + ' times');
+      if (app.fake.creations !== 1) problems.push('FakeRecognition created ' + app.fake.creations + ' times');
+      return problems;
+    });
+
+    flow('(h) only one recognition session can run at a time', async (app) => {
+      app.say('english', 'bill');
+      start(app);
+      await waitFor(() => app.VF.state.spec.field === 'name' && app.VF.state.listening, 'listening on name');
+      // Trigger overlapping listen attempts and mic button presses rapidly
+      const p1 = app.VF.voiceManager.listen({ lang: 'en' });
+      const p2 = app.VF.voiceManager.listen({ lang: 'en' });
+      $$(app, '#mic').click();
+      app.say('Ravi');
+      await Promise.all([p1, p2]);
+      const problems = [];
+      if (app.fake.maxConcurrent > 1) problems.push('maxConcurrent was ' + app.fake.maxConcurrent);
+      return problems;
+    });
+
+    flow('(i) going back does not erase previously confirmed answers', async (app) => {
+      app.say('english', 'bill', 'Ravi', 'yes', '1234567890', 'yes');
+      start(app);
+      await waitFor(() => app.VF.state.appState === 'MOBILE_NUMBER', 'at mobile step');
+      $$(app, '#commands [data-cmd="back"]').click();
+      await waitFor(() => app.VF.state.appState === 'CONSUMER_NUMBER', 'back at consumer step');
+      const problems = [];
+      if (app.VF.state.bill.name !== 'Ravi') problems.push('name lost: ' + app.VF.state.bill.name);
+      if (app.VF.state.bill.consumer !== '1234567890') problems.push('consumer lost: ' + app.VF.state.bill.consumer);
+      // Enter an unconfirmed consumer number, then press Back during confirmation -> must restore confirmed value
+      app.say('9999999999');
+      await waitFor(() => app.VF.state.kind === 'confirm' && app.VF.state.bill.consumer === '9999999999', 'new consumer confirm');
+      $$(app, '#commands [data-cmd="back"]').click();
+      await waitFor(() => app.VF.state.kind === 'value' && app.VF.state.appState === 'CONSUMER_NUMBER', 'back to consumer input');
+      if (app.VF.state.bill.consumer !== '1234567890') problems.push('unconfirmed edit overwrote confirmed consumer: ' + app.VF.state.bill.consumer);
+      return problems;
+    });
+
+    flow('(j) switching Hindi, Telugu, English updates recognition locale and responses', async (app) => {
+      app.say('हिंदी', 'बिजली का बिल');
+      start(app);
+      await waitFor(() => app.VF.state.appState === 'NAME' && app.VF.state.listening, 'listening in Hindi');
+      const problems = [];
+      if (!app.fake.heardLangs.includes('hi-IN')) problems.push('missing hi-IN');
+      if ($$(app, '#s-stage .q-main').textContent !== 'आपका नाम क्या है?') problems.push('not Hindi question');
+
+      // Switch to Telugu
+      const selSpeak = $$(app, '#sel-speak');
+      const selShow = $$(app, '#sel-show');
+      selSpeak.value = 'te';
+      selSpeak.dispatchEvent(new Event('change'));
+      selShow.value = 'te';
+      selShow.dispatchEvent(new Event('change'));
+      app.VF.runCommand('repeat');
+      await waitFor(() => app.fake.heardLangs.includes('te-IN'), 'listening in Telugu');
+      if ($$(app, '#s-stage .q-main').textContent !== 'మీ పేరు ఏమిటి?') problems.push('not Telugu question');
+
+      // Switch to English
+      selSpeak.value = 'en';
+      selSpeak.dispatchEvent(new Event('change'));
+      selShow.value = 'en';
+      selShow.dispatchEvent(new Event('change'));
+      app.VF.runCommand('repeat');
+      await waitFor(() => app.fake.heardLangs.includes('en-IN'), 'listening in English');
+      if ($$(app, '#s-stage .q-main').textContent !== 'What is your name?') problems.push('not English question');
+      return problems;
+    });
+
+    flow('(l) multiple button taps do not trigger duplicate submissions or payments', async (app) => {
+      app.say('english', 'bill', 'Ravi', 'yes', '1234567890', 'yes', '9876543210', 'yes', 'no');
+      start(app);
+      await waitFor(() => app.VF.state.appState === 'REVIEW', 'at review');
+      const payBtn = $$(app, '#s-review [data-answer="yes"]');
+      for (let i = 0; i < 5; i++) payBtn.click();
+      await waitFor(() => app.VF.state.appState === 'PAYMENT_SUCCESS', 'at payment success');
+      const paidLines = (spokenText(app).match(/Payment done \(demo\)/g) || []).length;
+      const problems = [];
+      if (paidLines !== 1) problems.push('paid spoken ' + paidLines + ' times');
+      const contBtn = $$(app, '#s-success [data-option="continue"]');
+      for (let i = 0; i < 4; i++) contBtn.click();
+      await waitFor(() => app.VF.state.appState === 'SAVE_DETAILS', 'at save details');
+      const saveBtn = $$(app, '#s-save [data-answer="yes"]');
+      for (let i = 0; i < 4; i++) saveBtn.click();
+      await waitFor(() => app.VF.state.appState === 'HOME', 'back home');
+      return problems;
+    });
+
+    flow('(m) refreshing the application does not expose sensitive information', async (app) => {
+      const secret = 'TopS3cret!99';
+      await app.w.saveLogin({ key: 'home', username: 'ravi.home', password: secret });
+      app.say('english', 'fill a paper form', 'sample', 'yes', 'yes', 'for me',
+        'Sita Devi', 'yes',
+        'yes', 'Rama Rao', 'yes',
+        '15 August 1960', 'yes',
+        'female',
+        '9876543210', 'yes',
+        '2345 6789 0123', 'yes');
+      start(app);
+      await waitFor(() => app.VF.state.paper && app.VF.state.paper.answers.aadhaar === '234567890123', 'aadhaar entered');
+
+      // Simulate page refresh by opening a fresh iframe WITHOUT clearing localStorage/sessionStorage
+      const frame2 = document.createElement('iframe');
+      frame2.src = 'index.html?fakespeech&store=test&silence=250&idle=150&fp=40&voice=off';
+      document.getElementById('frames').appendChild(frame2);
+      await new Promise((r) => { frame2.onload = r; });
+      const w2 = frame2.contentWindow;
+      const problems = [];
+      const html2 = w2.document.documentElement.outerHTML;
+      const ls = Object.keys(localStorage).map((k) => localStorage.getItem(k)).join('\n');
+      const ss = Object.keys(sessionStorage).map((k) => sessionStorage.getItem(k)).join('\n');
+      if (html2.includes(secret) || ls.includes(secret) || ss.includes(secret)) problems.push('password exposed after refresh');
+      if (html2.includes('234567890123') || ls.includes('234567890123') || ss.includes('234567890123')) problems.push('aadhaar exposed after refresh');
+      if (w2.VF.state.paper !== null) problems.push('paper state persisted after refresh');
+      frame2.remove();
+      return problems;
+    });
+
+    flow('invalid AI form JSON triggers friendly fallback', async (app) => {
+      app.w.fakeAI.form = { readable: true, title: 'Broken' }; // missing fields array
+      app.say('english', 'fill a paper form');
+      start(app);
+      await waitFor(() => app.VF.state.screen === 'upload', 'upload screen');
+      // Use sample image via loadFile-like flow is tested above; here trigger readPaper with non-sample form
+      const c = app.w.drawSampleForm();
+      app.w.usePhoto(c, false, c.toDataURL('image/jpeg', 0.7));
+      app.say('yes');
+      await waitFor(() => spokenText(app).includes('I cannot analyse this document right now.'), 'aiUnavailable spoken');
+      return [];
+    }, '&fakeai');
 
     (async () => {
       for (const f of flows) {

@@ -1,11 +1,23 @@
-// VaaniForm — saved details and saved logins in browser storage.
-// Passwords are never stored: only a salted SHA-256 hash and the length,
-// so the form can show the right number of dots.
+// VaaniForm — centralized application data store, safe local persistence,
+// and temporary session management.
+//
+// SECURITY MODEL:
+// - Never store plaintext passwords, payment PINs, CVVs, card details,
+//   Aadhaar numbers, PAN numbers, bank account numbers, or uploaded document images.
+// - Demo logins use a simulated credential reference + salted SHA-256 hash + length
+//   (no real banking credentials are ever stored or transmitted).
+// - Non-sensitive saved convenience details (name, consumer number, mobile) and
+//   voice preferences live in localStorage.
+// - Temporary session state (and demo API key if provided) lives in sessionStorage
+//   only and is cleared on session end.
 
 const STORE = {
   // ?store=test keeps test runs away from real saved data.
   prefix: new URLSearchParams(location.search).get('store') === 'test' ? 'vaaniform-test.' : 'vaaniform.',
 };
+
+const ALLOWED_SAVED_KEYS = new Set(['name', 'consumer', 'mobile']);
+const FORBIDDEN_SECRET_KEY_RE = /pass(word|code)?|pin|cvv|card|aadha?ar|pan|account|secret|token|apiKey/i;
 
 function storeGet(key, fallback) {
   try {
@@ -18,26 +30,71 @@ function storeSet(key, value) {
   try { localStorage.setItem(STORE.prefix + key, JSON.stringify(value)); } catch (e) { /* storage full or blocked */ }
 }
 
+function sessionGet(key, fallback) {
+  try {
+    const raw = sessionStorage.getItem(STORE.prefix + key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (e) { return fallback; }
+}
+
+function sessionSet(key, value) {
+  try {
+    if (FORBIDDEN_SECRET_KEY_RE.test(key)) return;
+    sessionStorage.setItem(STORE.prefix + key, JSON.stringify(value));
+  } catch (e) { /* storage full or blocked */ }
+}
+
+function sessionRemove(key) {
+  try { sessionStorage.removeItem(STORE.prefix + key); } catch (e) { /* blocked */ }
+}
+
+function clearSessionData() {
+  try {
+    Object.keys(sessionStorage)
+      .filter((k) => k.startsWith(STORE.prefix) && k !== STORE.prefix + 'apiKey')
+      .forEach((k) => sessionStorage.removeItem(k));
+  } catch (e) { /* blocked */ }
+}
+
 function storeClearAll() {
   try {
     Object.keys(localStorage).filter((k) => k.startsWith(STORE.prefix)).forEach((k) => localStorage.removeItem(k));
+    Object.keys(sessionStorage).filter((k) => k.startsWith(STORE.prefix)).forEach((k) => sessionStorage.removeItem(k));
   } catch (e) { /* blocked */ }
 }
 
 // ---------- Saved details, under spoken labels ("my name") ----------
 
 function getSavedDetails() {
-  return storeGet('saved', {});
+  const raw = storeGet('saved', {});
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const clean = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!ALLOWED_SAVED_KEYS.has(k) || !v || typeof v !== 'object') continue;
+    if (typeof v.value !== 'string' || !v.value.trim()) continue;
+    clean[k] = {
+      value: v.value.trim(),
+      label: typeof v.label === 'string' ? v.label.trim() : '',
+      savedAt: typeof v.savedAt === 'number' ? v.savedAt : Date.now(),
+    };
+  }
+  return clean;
 }
 
 // details: { name: 'Ravi', consumer: '…' } or { name: { value: 'Ravi', label: 'my name' } }.
 // label is the phrase the person says to use it again (their own words, optional).
 function saveDetails(details) {
+  if (!details || typeof details !== 'object') return;
   const saved = getSavedDetails();
   for (const [k, v] of Object.entries(details)) {
-    const value = v && typeof v === 'object' ? v.value : v;
-    const label = v && typeof v === 'object' ? (v.label || '').trim() : '';
-    if (value) saved[k] = { value, label, savedAt: Date.now() };
+    if (!ALLOWED_SAVED_KEYS.has(k) || FORBIDDEN_SECRET_KEY_RE.test(k)) continue;
+    const rawVal = v && typeof v === 'object' ? v.value : v;
+    const value = typeof rawVal === 'string' ? rawVal.trim() : '';
+    const label = v && typeof v === 'object' && typeof v.label === 'string' ? v.label.trim() : '';
+    if (!value) continue;
+    if (k === 'consumer' && !/^[0-9]{10}$/.test(value)) continue;
+    if (k === 'mobile' && !/^[6-9][0-9]{9}$/.test(value)) continue;
+    saved[k] = { value, label, savedAt: Date.now() };
   }
   storeSet('saved', saved);
 }
@@ -54,14 +111,29 @@ function deleteSavedDetail(key) {
 const VOICE_DEFAULTS = { on: false, rate: 0.85, pitch: 1, volume: 0.7, voices: {} };
 
 function getVoicePrefs() {
-  return { ...VOICE_DEFAULTS, ...storeGet('voice', {}) };
+  const stored = storeGet('voice', {});
+  const merged = { ...VOICE_DEFAULTS, ...(stored && typeof stored === 'object' ? stored : {}) };
+  merged.on = Boolean(merged.on);
+  merged.rate = typeof merged.rate === 'number' ? Math.min(1.3, Math.max(0.5, merged.rate)) : VOICE_DEFAULTS.rate;
+  merged.pitch = typeof merged.pitch === 'number' ? Math.min(1.5, Math.max(0.5, merged.pitch)) : VOICE_DEFAULTS.pitch;
+  merged.volume = typeof merged.volume === 'number' ? Math.min(1, Math.max(0.1, merged.volume)) : VOICE_DEFAULTS.volume;
+  merged.voices = merged.voices && typeof merged.voices === 'object' ? merged.voices : {};
+  return merged;
 }
 
 function setVoicePrefs(prefs) {
-  storeSet('voice', prefs);
+  if (!prefs || typeof prefs !== 'object') return;
+  const { on, rate, pitch, volume, voices } = prefs;
+  storeSet('voice', {
+    on: Boolean(on),
+    rate: Number(rate) || VOICE_DEFAULTS.rate,
+    pitch: Number(pitch) || VOICE_DEFAULTS.pitch,
+    volume: Number(volume) || VOICE_DEFAULTS.volume,
+    voices: voices && typeof voices === 'object' ? voices : {},
+  });
 }
 
-// ---------- Saved logins ----------
+// ---------- Saved logins (simulated credential references only) ----------
 
 function randomHex(bytes) {
   const a = new Uint8Array(bytes);
@@ -77,25 +149,79 @@ async function hashSecret(secret, salt) {
 }
 
 function getLogins() {
-  return storeGet('logins', []);
+  const raw = storeGet('logins', []);
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((l) => l && typeof l.key === 'string' && typeof l.username === 'string')
+    .map((l) => ({
+      key: l.key,
+      username: l.username,
+      credentialRef: l.credentialRef || ('cred_' + l.key),
+      simulated: true,
+      secret: {
+        salt: l.secret && typeof l.secret.salt === 'string' ? l.secret.salt : '',
+        hash: l.secret && typeof l.secret.hash === 'string' ? l.secret.hash : null,
+        length: l.secret && typeof l.secret.length === 'number' ? l.secret.length : 8,
+      },
+    }));
 }
 
-// Save a login. The plain password is hashed and then dropped.
+// Save a login using a simulated credential reference and salted SHA-256 hash.
+// The plaintext password is never persisted or returned.
 async function saveLogin({ key, username, password }) {
   const salt = randomHex(16);
-  const hash = await hashSecret(password, salt);
+  const length = String(password || '').length;
+  const hash = await hashSecret(String(password || ''), salt);
   const logins = getLogins().filter((l) => l.key !== key);
-  logins.push({ key, username, secret: { salt, hash, length: String(password).length } });
+  logins.push({
+    key,
+    username: String(username || '').trim(),
+    credentialRef: 'cred_' + randomHex(8),
+    simulated: true,
+    secret: { salt, hash, length },
+  });
   storeSet('logins', logins);
 }
 
 // Demo logins for "Home" and "College". They have no password at all,
-// only a length for the dots, so nothing secret exists to leak.
+// only a simulated credential reference and dot length, so nothing secret exists to leak.
 function seedDemoLogins() {
   if (storeGet('seeded', false)) return;
   const logins = getLogins();
-  if (!logins.some((l) => l.key === 'home')) logins.push({ key: 'home', username: 'home.demo', secret: { salt: '', hash: null, length: 10 } });
-  if (!logins.some((l) => l.key === 'college')) logins.push({ key: 'college', username: 'college.demo', secret: { salt: '', hash: null, length: 12 } });
+  if (!logins.some((l) => l.key === 'home')) {
+    logins.push({
+      key: 'home',
+      username: 'home.demo',
+      credentialRef: 'demo_ref_home',
+      simulated: true,
+      secret: { salt: '', hash: null, length: 10 },
+    });
+  }
+  if (!logins.some((l) => l.key === 'college')) {
+    logins.push({
+      key: 'college',
+      username: 'college.demo',
+      credentialRef: 'demo_ref_college',
+      simulated: true,
+      secret: { salt: '', hash: null, length: 12 },
+    });
+  }
   storeSet('logins', logins);
   storeSet('seeded', true);
 }
+
+window.AppStore = {
+  getSavedDetails,
+  saveDetails,
+  deleteSavedDetail,
+  getVoicePrefs,
+  setVoicePrefs,
+  getLogins,
+  saveLogin,
+  seedDemoLogins,
+  sessionGet,
+  sessionSet,
+  sessionRemove,
+  clearSessionData,
+  storeClearAll,
+};

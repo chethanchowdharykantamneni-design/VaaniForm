@@ -180,6 +180,7 @@
       <div class="question" data-question></div>
       <div class="answers login-cards" data-answers></div>
       <p class="privacy"><span aria-hidden="true">🔒</span> <span data-t="passwordPrivate">Your password stays private.</span></p>
+      <p class="fine" data-t="loginSimulatedNote">Simulated login confirmation only. No real passwords or banking credentials are stored.</p>
     </section>
 
     <!-- 6b. Fingerprint confirm -->
@@ -199,6 +200,7 @@
         <p class="lf-row"><span class="lf-label" id="lf-pass-label"></span><span id="lf-dots" class="password-dots" role="img"></span></p>
       </div>
       <p class="privacy"><span aria-hidden="true">🔒</span> <span data-t="passwordPrivate">Your password stays private.</span></p>
+      <p class="fine" data-t="loginSimulatedNote">Simulated login confirmation only. No real passwords or banking credentials are stored.</p>
     </section>
 
     <!-- 7. Bill review -->
@@ -297,7 +299,11 @@
 
   <!-- Fixed voice control -->
   <footer id="dock" class="dock">
-    <p id="notice" class="notice" role="alert" hidden></p>
+    <p id="voice-caption" class="voice-caption" aria-live="polite" hidden><span id="vc-label" class="vc-label"></span> <span id="vc-text"></span></p>
+    <div id="notice-wrap" class="notice-wrap" hidden>
+      <p id="notice" class="notice" role="alert"></p>
+      <button id="btn-mic-retry" type="button" class="btn-mic-retry" hidden></button>
+    </div>
     <div id="commands" class="commands" role="group" hidden>
       <button data-cmd="repeat"><span aria-hidden="true">↻</span> <span class="cmd-text"></span></button>
       <button data-cmd="back"><span aria-hidden="true">←</span> <span class="cmd-text"></span></button>
@@ -356,6 +362,7 @@
       <button id="api-key-clear" type="button"></button>
     </div>
     <p id="ai-mode" class="muted"></p>
+    <p id="ai-proxy-note" class="muted"></p>
     <button id="settings-close" value="close"></button>
   </form>
 </dialog>
@@ -364,6 +371,7 @@
 <script src="i18n.js"></script>
 <script src="parser.js"></script>
 <script src="storage.js"></script>
+<script src="voice.js"></script>
 <script src="paperform.js"></script>
 <script src="ai.js"></script>
 <script src="app.js"></script>

@@ -1,33 +1,46 @@
-// VaaniForm — screens and voice flow.
+// VaaniForm — main application controller, explicit state machine, and screen coordination.
 //
-// The app is a set of screens (welcome, language, home, the voice assistant, login,
-// bill review, success, save, upload, detected form, completed form). Every question
-// is one "step" shown with present(kind, spec):
-//   choice  — pick one of spec.options (buttons, or say a word)
-//   confirm — yes / no (spec.onYes, spec.onNo); spec.answer shows the answer card
-//   value   — free answer (spec.onValue); spec.digits > 0 listens across pauses for a number
-//   spell   — one letter or digit at a time, each echoed
-//   tap     — wait for the big Confirm button (stands in for a fingerprint)
-//   ai      — the AI is filling a form with the person; answers go to aiFormStep()
-//   info    — say something, then spec.then()
-// spec.screen picks the screen (default: the voice assistant, "stage").
-// Commands work at any step: repeat, go back, change it, skip, help (and spell).
+// Explicit states (APP_STATES):
+//   Bill flow: WELCOME -> LANGUAGE -> HOME -> NAME -> CONSUMER_NUMBER -> MOBILE_NUMBER -> LOGIN -> REVIEW -> PAYMENT_SUCCESS -> SAVE_DETAILS
+//   Paper flow: HOME -> DOCUMENT_UPLOAD -> DOCUMENT_ANALYSIS -> FORM_CONFIRMATION -> FIELD_COLLECTION -> PDF_PREVIEW -> DOWNLOAD
+//   Utility: SAVED_DETAILS, HELP
 //
-// Text: large in the reading language ("Show text in"), with the speaking language
-// small underneath when they differ. Speech (when the voice is on) is in the speaking language.
+// Voice interaction uses a single centralized MicPermissionManager and VoiceManager (voice.js).
 
 const params = new URLSearchParams(location.search);
 const CONFIG = {
   silenceMs: Number(params.get('silence')) || 6000,   // "I could not hear you" after this long
   idleMs: Number(params.get('idle')) || 2500,         // an answer is finished after this pause
-  fingerprintMs: Number(params.get('fp')) || 900,     // the pretend fingerprint check
+  fingerprintMs: Number(params.get('fp')) || 900,     // the simulated fingerprint check
   minConfidence: 0.6,
   maxTries: 3,                                        // then show the keypad and text box
+};
+
+const APP_STATES = {
+  WELCOME: 'WELCOME',
+  LANGUAGE: 'LANGUAGE',
+  HOME: 'HOME',
+  NAME: 'NAME',
+  CONSUMER_NUMBER: 'CONSUMER_NUMBER',
+  MOBILE_NUMBER: 'MOBILE_NUMBER',
+  LOGIN: 'LOGIN',
+  REVIEW: 'REVIEW',
+  PAYMENT_SUCCESS: 'PAYMENT_SUCCESS',
+  SAVE_DETAILS: 'SAVE_DETAILS',
+  DOCUMENT_UPLOAD: 'DOCUMENT_UPLOAD',
+  DOCUMENT_ANALYSIS: 'DOCUMENT_ANALYSIS',
+  FORM_CONFIRMATION: 'FORM_CONFIRMATION',
+  FIELD_COLLECTION: 'FIELD_COLLECTION',
+  PDF_PREVIEW: 'PDF_PREVIEW',
+  DOWNLOAD: 'DOWNLOAD',
+  SAVED_DETAILS: 'SAVED_DETAILS',
+  HELP: 'HELP',
 };
 
 const freshBill = () => ({ name: '', nameHeard: '', consumer: '', mobile: '', login: null, paid: false });
 
 const state = {
+  appState: APP_STATES.WELCOME,
   lang: null,            // the language the person speaks (speech in and out)
   displayLang: null,     // the language text is shown in
   displayChosen: false,
@@ -43,14 +56,17 @@ const state = {
   tries: 0,
   fallbackShown: false,
   micAvailable: true,
+  micState: MIC_STATES.PERMISSION_NOT_REQUESTED,
   speaking: false,
   listening: false,
   listenLang: null,
   cycle: false,
+  submitting: false,
   preview: '',
   typed: '',
   spellBuffer: '',
   bill: freshBill(),
+  confirmedBill: freshBill(),
   fails: {},
   returnTo: null,
   history: [],
@@ -62,6 +78,44 @@ const micEl = $('mic');
 const micStatusEl = $('mic-status');
 const inputEl = $('text-input');
 
+// ---------- Explicit State Machine ----------
+
+function canTransition(nextState) {
+  switch (nextState) {
+    case APP_STATES.CONSUMER_NUMBER:
+      return Boolean(state.bill.name && state.bill.name.trim());
+    case APP_STATES.MOBILE_NUMBER:
+      return Boolean(state.bill.name) && validateConsumerNumber(state.bill.consumer);
+    case APP_STATES.LOGIN:
+    case APP_STATES.REVIEW:
+      return Boolean(state.bill.name)
+        && validateConsumerNumber(state.bill.consumer)
+        && validateMobile(state.bill.mobile);
+    case APP_STATES.PAYMENT_SUCCESS:
+      return !state.bill.paid
+        && Boolean(state.bill.name)
+        && validateConsumerNumber(state.bill.consumer)
+        && validateMobile(state.bill.mobile);
+    case APP_STATES.SAVE_DETAILS:
+      return Boolean(state.bill.paid);
+    case APP_STATES.DOCUMENT_ANALYSIS:
+      return Boolean(state.paper);
+    case APP_STATES.FORM_CONFIRMATION:
+    case APP_STATES.FIELD_COLLECTION:
+    case APP_STATES.PDF_PREVIEW:
+    case APP_STATES.DOWNLOAD:
+      return Boolean(state.paper && validateFormDefinition(state.paper.form));
+    default:
+      return true;
+  }
+}
+
+function transitionTo(nextState) {
+  if (!canTransition(nextState)) return false;
+  state.appState = nextState;
+  return true;
+}
+
 // ---------- Two languages ----------
 
 const SL = () => state.lang || 'en';
@@ -70,7 +124,7 @@ const twoLanguages = () => Boolean(state.lang) && DL() !== SL();
 
 function tl(key, lang) {
   const v = I18N[key];
-  return v[lang] != null ? v[lang] : v.en;
+  return v && v[lang] != null ? v[lang] : (v ? v.en : '');
 }
 const t = (key) => tl(key, state.lang ? DL() : 'en');
 
@@ -197,10 +251,16 @@ function savedHintLine(key) {
 
 // ---------- What the screen shows ----------
 
-function showNotice(text) {
+function showNotice(text, { showRetry = false } = {}) {
+  const wrap = $('notice-wrap');
   const el = $('notice');
+  const retryBtn = $('btn-mic-retry');
   el.textContent = text || '';
-  el.hidden = !text;
+  wrap.hidden = !text;
+  retryBtn.hidden = !(text && showRetry);
+  if (!retryBtn.hidden) {
+    retryBtn.textContent = state.lang ? t('micTryAgain') : tl('micTryAgain', 'en');
+  }
 }
 
 let flashTimer = null;
@@ -209,6 +269,20 @@ function flash(kind) {
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { state.flash = null; updateMicStatus(); }, kind === 'success' ? 900 : 2200);
   updateMicStatus();
+}
+
+function showVoiceCaption(text, lang) {
+  const el = $('voice-caption');
+  if (!text) {
+    el.hidden = true;
+    $('vc-text').textContent = '';
+    return;
+  }
+  const displayLang = state.lang ? DL() : (lang || 'en');
+  $('vc-label').textContent = tl('voiceCaptionLabel', displayLang);
+  $('vc-text').textContent = text;
+  $('vc-text').lang = lang || displayLang;
+  el.hidden = false;
 }
 
 // What the person said: shown in the transcript card.
@@ -249,13 +323,9 @@ function translateAnswer(text) {
     .catch(() => { tr.translating = false; renderTranscript(); });
 }
 
-// ---------- Speaking ----------
+// ---------- Centralized Voice & Microphone Management ----------
 
-const synth = window.speechSynthesis || null;
-let speakRun = 0;
 let afterSpeaking = null;
-const liveUtterances = [];
-
 const voicePrefs = getVoicePrefs();
 if (params.get('voice') === 'on') voicePrefs.on = true;
 if (params.get('voice') === 'off') voicePrefs.on = false;
@@ -264,92 +334,85 @@ function saveVoicePrefs() {
   setVoicePrefs({ on, rate, pitch, volume, voices });
 }
 
-const voicesFor = (code) => (synth ? synth.getVoices() : [])
-  .filter((v) => v.lang.replace('_', '-') === code || v.lang.replace('_', '-').startsWith(code.slice(0, 2)));
-
-function pickVoice(code) {
-  if (!synth) return null;
-  const voices = synth.getVoices();
-  const chosen = voicePrefs.voices[code];
-  if (chosen) { const v = voices.find((x) => x.name === chosen); if (v) return v; }
-  return voices.find((v) => v.lang === code)
-      || voices.find((v) => v.lang.replace('_', '-').startsWith(code.slice(0, 2)))
-      || null;
-}
-
-function speakOne(text, lang) {
-  return new Promise((resolve) => {
-    if (!synth) { setTimeout(() => resolve('ok'), 600); return; }
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = I18N.speechCode[lang || 'en'];
-    const voice = pickVoice(u.lang);
-    if (voice) u.voice = voice;
-    u.rate = voicePrefs.rate;
-    u.pitch = voicePrefs.pitch;
-    u.volume = voicePrefs.volume;
-    liveUtterances.push(u);
-    const done = (result) => {
-      const i = liveUtterances.indexOf(u);
-      if (i >= 0) liveUtterances.splice(i, 1);
-      resolve(result);
-    };
-    u.onend = () => done('ok');
-    u.onerror = (e) => done(e.error || 'error');
-    synth.speak(u);
-  });
-}
-
-// Speak lines (only when the voice is on, or force: the Listen button).
-// Resolves 'ok', 'cancelled' or 'blocked'.
-async function speak(lines, { force = false } = {}) {
-  const run = ++speakRun;
-  if (synth) synth.cancel();
-  if (!voicePrefs.on && !force) { setSpeaking(false); return 'ok'; }
-  setSpeaking(true);
-  let outcome = 'ok';
-  for (const l of lines) {
-    if (run !== speakRun) { outcome = 'cancelled'; break; }
-    if (!l.say) continue;
-    const result = await speakOne(l.say, l.lang || SL());
-    if (result === 'not-allowed') { outcome = 'blocked'; break; }
-    if (result === 'interrupted' || result === 'canceled') { outcome = 'cancelled'; break; }
-  }
-  if (run === speakRun) setSpeaking(false);
-  else if (outcome === 'ok') outcome = 'cancelled';
-  return outcome;
-}
-
-function stopSpeaking() {
-  speakRun++;
-  if (synth) synth.cancel();
-  setSpeaking(false);
-}
-
-function setSpeaking(on) {
-  state.speaking = on;
-  if (!on && afterSpeaking) {
-    const next = afterSpeaking;
+const micManager = new MicPermissionManager();
+const voiceManager = new VoiceManager({
+  micManager,
+  getPrefs: () => voicePrefs,
+  getConfig: () => CONFIG,
+  onListeningChange: (on, lang) => {
+    state.listening = on;
+    state.listenLang = on ? lang : null;
+    micEl.setAttribute('aria-pressed', String(on));
+    if (!on && state.transcript && state.transcript.live) {
+      state.transcript = null;
+      renderTranscript();
+    }
+    updateMicStatus();
+  },
+  onSpeakingChange: (on) => {
+    state.speaking = on;
+    if (!on && afterSpeaking) {
+      const next = afterSpeaking;
+      afterSpeaking = null;
+      next();
+    }
+    updateMicStatus();
+  },
+  onCaption: (text, lang) => showVoiceCaption(text, lang),
+  onLiveTranscript: (text, session) => {
+    if (!(state.spec && state.spec.sensitive)) {
+      state.transcript = { main: text, orig: '', live: true };
+      renderTranscript();
+    }
+    if (session.digits) {
+      state.preview = parseSpokenNumber(text).digits;
+    }
+  },
+  onVisibilityPause: () => {
     afterSpeaking = null;
-    next();
+    state.cycle = false;
+    updateMicStatus();
+  },
+});
+
+const voicesFor = (code) => voiceManager.voicesFor(code);
+const speak = (lines, opts) => voiceManager.speak(lines, opts);
+const stopSpeaking = () => voiceManager.stopSpeaking();
+
+micManager.subscribe((micSt, permSt) => {
+  state.micState = micSt;
+  const available = micManager.isAvailable();
+  const changed = state.micAvailable !== available;
+  state.micAvailable = available;
+  if (!available) {
+    micEl.disabled = true;
+    showMicUnavailableNotice();
+    if (changed) render();
+  } else {
+    micEl.disabled = false;
+    if (changed && permSt === MIC_STATES.PERMISSION_GRANTED) {
+      showNotice('');
+      render();
+    }
   }
   updateMicStatus();
-}
+});
 
-// ---------- Listening ----------
-
-const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
-let currentHear = null;
-
-function setListening(on, lang) {
-  state.listening = on;
-  state.listenLang = on ? lang : null;
-  micEl.setAttribute('aria-pressed', String(on));
-  if (!on && state.transcript && state.transcript.live) { state.transcript = null; renderTranscript(); }
-  updateMicStatus();
+function showMicUnavailableNotice() {
+  let key = 'micUnavailable';
+  let showRetry = false;
+  if (micManager.insecureOrigin) {
+    key = 'micInsecure';
+  } else if (micManager.isDenied()) {
+    key = 'micDenied';
+    showRetry = true;
+  }
+  showNotice(state.lang ? t(key) : allLanguages(key), { showRetry });
 }
 
 function micState() {
-  if (!state.micAvailable) return 'idle';
+  if (micManager.isDenied()) return MIC_STATES.PERMISSION_DENIED;
+  if (!state.micAvailable) return MIC_STATES.UNAVAILABLE;
   if (state.listening) return 'listening';
   if (state.kind === 'busy') return 'processing';
   if (state.speaking) return 'speaking';
@@ -382,95 +445,8 @@ function micUnavailable() {
   state.micAvailable = false;
   stopListening();
   micEl.disabled = true;
-  showNotice(state.lang ? t('micUnavailable') : allLanguages('micUnavailable'));
+  showMicUnavailableNotice();
   render();
-}
-
-function hear({ lang, digits = 0, free = false, alternatives = 3 }) {
-  return new Promise((resolve) => {
-    if (!Recognition) { resolve({ status: 'blocked' }); return; }
-    const continuous = digits > 0 || free;
-    const rec = new Recognition();
-    rec.lang = I18N.speechCode[lang];
-    rec.maxAlternatives = alternatives;
-    rec.continuous = continuous;
-    rec.interimResults = continuous;
-
-    let finals = [];
-    let finalConf = [];
-    let interim = '';
-    let alts = [];
-    let confidence = null;
-    let problem = null;
-    let idleTimer = null;
-    let silenceTimer = null;
-    let heardSomething = false;
-    let stopped = false;
-
-    const stop = () => { if (!stopped) { stopped = true; try { rec.stop(); } catch (e) { /* already stopped */ } } };
-    const textSoFar = () => (finals.join(' ') + ' ' + interim).trim();
-
-    rec.onstart = () => {
-      setListening(true, lang);
-      silenceTimer = setTimeout(() => {
-        if (heardSomething) return;
-        problem = 'nothing';
-        try { rec.abort(); } catch (e) { /* ended */ }
-      }, CONFIG.silenceMs);
-    };
-
-    rec.onresult = (event) => {
-      heardSomething = true;
-      clearTimeout(silenceTimer);
-      if (!continuous) {
-        const r = event.results[0];
-        alts = Array.from(r).map((a) => a.transcript);
-        confidence = r[0].confidence;
-        return;
-      }
-      finals = []; finalConf = []; interim = '';
-      for (let i = 0; i < event.results.length; i++) {
-        const r = event.results[i];
-        if (r.isFinal) { finals.push(r[0].transcript); finalConf.push(r[0].confidence); } else interim += r[0].transcript;
-      }
-      const text = textSoFar();
-      // Live transcription (never for sensitive numbers).
-      if (!(state.spec && state.spec.sensitive)) { state.transcript = { main: text, orig: '', live: true }; renderTranscript(); }
-      if (digits) {
-        state.preview = parseSpokenNumber(text).digits;
-        if (parseSpokenNumber(finals.join(' ')).digits.length >= digits) { stop(); return; }
-      }
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(stop, CONFIG.idleMs);
-    };
-
-    rec.onerror = (event) => {
-      const e = event.error;
-      if (e === 'not-allowed' || e === 'service-not-allowed' || e === 'audio-capture') problem = 'blocked';
-      else if (e === 'network') problem = 'network';
-      else if (e === 'aborted') problem = problem || 'cancelled';
-      else if (e === 'no-speech' || e === 'no-match') problem = 'nothing';
-      else problem = 'error';
-    };
-
-    rec.onend = () => {
-      clearTimeout(idleTimer);
-      clearTimeout(silenceTimer);
-      if (currentHear && currentHear.rec === rec) currentHear = null;
-      setListening(false);
-      const text = continuous ? textSoFar() : (alts[0] || '').trim();
-      if (continuous) {
-        const known = finalConf.filter((c) => c > 0);
-        confidence = known.length ? Math.min(...known) : null;
-      }
-      if (problem === 'cancelled' || problem === 'blocked' || problem === 'network') resolve({ status: problem });
-      else if (text) resolve({ status: 'ok', text, alternatives: continuous ? [text] : alts, confidence });
-      else resolve({ status: problem || 'nothing' });
-    };
-
-    currentHear = { rec, cancel: () => { problem = 'cancelled'; try { rec.abort(); } catch (e) { /* ended */ } } };
-    try { rec.start(); } catch (err) { currentHear = null; resolve({ status: 'error' }); }
-  });
 }
 
 let langCycleRun = 0;
@@ -479,8 +455,7 @@ function stopListening() {
   langCycleRun++;
   state.cycle = false;
   afterSpeaking = null;
-  if (currentHear) currentHear.cancel();
-  setListening(false);
+  voiceManager.stopListening();
 }
 
 // ---------- Steps ----------
@@ -495,17 +470,39 @@ function checkpoint(key, fn) {
   state.atCheckpoint = flowRun + 1;
 }
 
+function restoreUnconfirmedBillField() {
+  const field = state.spec && state.spec.field;
+  if (field && (field === 'name' || field === 'consumer' || field === 'mobile')) {
+    state.bill[field] = state.confirmedBill[field];
+    if (field === 'name') state.bill.nameHeard = state.confirmedBill.nameHeard;
+  }
+}
+
 function goBack() {
-  if (state.returnTo) { const r = state.returnTo; state.returnTo = null; r(); return; }
+  if (state.returnTo) {
+    restoreUnconfirmedBillField();
+    const r = state.returnTo;
+    state.returnTo = null;
+    r();
+    return;
+  }
   const top = state.history[state.history.length - 1];
-  if (top && state.spec !== state.checkpointSpec) { top.fn(); return; }
+  if (top && state.spec !== state.checkpointSpec) {
+    restoreUnconfirmedBillField();
+    top.fn();
+    return;
+  }
   if (state.history.length <= 1) { present(state.kind, state.spec, { before: [S('firstQuestion')] }); return; }
   state.history.pop();
   state.history[state.history.length - 1].fn();
 }
 
 async function present(kind, spec, { before = [], instead = null } = {}) {
-  stopListening();
+  langCycleRun++;
+  state.cycle = false;
+  afterSpeaking = null;
+  const stopPromise = voiceManager.stopListening();
+
   const run = ++flowRun;
   const prev = state.spec;
   if (spec !== prev) { state.tries = 0; state.transcript = null; state.typeOpen = false; }
@@ -521,6 +518,8 @@ async function present(kind, spec, { before = [], instead = null } = {}) {
   state.view = { feedback: before, lines };
   if (state.micAvailable) showNotice('');
   render();
+  await stopPromise;
+  if (run !== flowRun) return;
   const outcome = await speak([...before, ...lines]);
   if (run !== flowRun) return;
   if (kind === 'info') { if (outcome !== 'cancelled') spec.then(); return; }
@@ -536,15 +535,25 @@ async function listenNow() {
   const spec = state.spec;
   const kind = state.kind;
   if (!spec || ['info', 'busy', 'language', 'none'].includes(kind)) return;
-  if (!state.micAvailable) { render(); return; }
+  if (!state.micAvailable || !micManager.isAvailable()) { render(); return; }
   if (state.speaking) { afterSpeaking = listenNow; updateMicStatus(); return; }
   const run = flowRun;
   const lang = kind === 'spell' && spec.mode !== 'digits' ? 'en' : SL();
-  const res = await hear({ lang, digits: kind === 'value' && spec.digits ? spec.digits : 0, free: kind === 'ai' });
+  const res = await voiceManager.listen({
+    lang,
+    digits: kind === 'value' && spec.digits ? spec.digits : 0,
+    free: kind === 'ai',
+  });
   if (run !== flowRun) return;
   if (res.status === 'nothing' || res.status === 'error') { failedTry(); return; }
-  if (res.status === 'blocked') { micUnavailable(); return; }
-  if (res.status === 'network') { showNotice(t('needsInternet')); state.fallbackShown = true; render(); return; }
+  if (res.status === 'blocked' || res.status === 'unavailable') { micUnavailable(); return; }
+  if (res.status === 'network') {
+    showNotice(t('needsInternet'));
+    state.fallbackShown = true;
+    voiceManager.markIdle();
+    render();
+    return;
+  }
   if (res.status !== 'ok') return;
   onUserInput(res.text, res.alternatives, res.confidence);
 }
@@ -555,6 +564,7 @@ async function failedTry() {
   flash('error');
   if (state.tries >= CONFIG.maxTries) {
     state.fallbackShown = true;
+    voiceManager.markIdle();
     state.view = { ...state.view, feedback: [E('couldNotHear'), S('useKeypad')] };
     render();
     if (!$('fallback-keypad').hidden) $('key-done').focus(); else if (!$('type-area').hidden) inputEl.focus();
@@ -631,7 +641,7 @@ function handleHeard(text, alternatives, confidence) {
     if (pick) {
       if (pick.action) { pick.action(); listenNow(); return; }
       if (low) { checkHeard(pick.label, () => spec.onPick(pick.id)); return; }
-      spec.onPick(pick.id);
+      if (!spec._answered) { spec._answered = true; spec.onPick(pick.id); }
       return;
     }
     const cmd = matchCommand(text);
@@ -664,7 +674,8 @@ function handleHeard(text, alternatives, confidence) {
 }
 
 function answerConfirm(answer, spec = state.spec) {
-  if (state.kind !== 'confirm' || state.spec !== spec) return;
+  if (state.kind !== 'confirm' || state.spec !== spec || spec._answered) return;
+  spec._answered = true;
   if (answer === 'yes') { flash('success'); spec.onYes(); } else spec.onNo();
 }
 
@@ -780,19 +791,31 @@ function rejected(field) {
 
 // ---------- 1–2. Welcome and language ----------
 
-function showLanguage({ listen = true } = {}) {
-  stopListening();
+async function showLanguage({ listen = true } = {}) {
+  await voiceManager.stopListening();
+  transitionTo(APP_STATES.LANGUAGE);
   state.screen = 'language';
   state.kind = 'language';
   state.spec = { id: 'language' };
   state.progress = null;
   render();
+
+  // Request microphone permission ONCE when the user first starts the voice experience.
+  const perm = await micManager.ensurePermission();
+  if (perm === MIC_STATES.PERMISSION_DENIED || perm === MIC_STATES.UNAVAILABLE) {
+    micUnavailable();
+  }
+
   const lines = I18N.order.map((lang) => mk(I18N.askLanguage[lang], '', '', lang));
-  speak(lines).then((o) => { if (o === 'ok' && listen && state.kind === 'language') listenForLanguage(); });
+  speak(lines).then((o) => {
+    if (o === 'ok' && listen && state.kind === 'language' && micManager.isAvailable()) {
+      listenForLanguage();
+    }
+  });
 }
 
 async function listenForLanguage() {
-  if (!state.micAvailable) return;
+  if (!state.micAvailable || !micManager.isAvailable()) return;
   if (state.speaking) { afterSpeaking = listenForLanguage; updateMicStatus(); return; }
   const run = ++langCycleRun;
   state.cycle = true;
@@ -804,12 +827,12 @@ async function listenForLanguage() {
       const outcome = await speak([mk(I18N.sayAgain[lang], '', '', lang)]);
       if (run !== langCycleRun || outcome !== 'ok') return;
     }
-    const res = await hear({ lang, alternatives: 5 });
+    const res = await voiceManager.listen({ lang, alternatives: 5 });
     if (run !== langCycleRun) return;
     if (res.status === 'ok') {
       const match = res.alternatives.map(matchLanguage).find(Boolean);
       if (match) { state.cycle = false; chooseLanguage(match); return; }
-    } else if (res.status === 'blocked') {
+    } else if (res.status === 'blocked' || res.status === 'unavailable') {
       state.cycle = false; micUnavailable(); return;
     } else if (res.status === 'network') {
       state.cycle = false; showNotice(allLanguages('needsInternet')); updateMicStatus(); return;
@@ -828,7 +851,7 @@ function chooseLanguage(lang) {
   state.lang = lang;
   if (!state.displayChosen) state.displayLang = lang;
   document.documentElement.lang = DL();
-  if (state.micAvailable) showNotice(''); else showNotice(t('micUnavailable'));
+  if (state.micAvailable) showNotice(''); else showMicUnavailableNotice();
   state.history = [];
   flash('success');
   greet([mk(I18N.languageSelected[lang], '', '')]);
@@ -837,10 +860,12 @@ function chooseLanguage(lang) {
 // ---------- 3. Home ----------
 
 function greet(before = []) {
+  transitionTo(APP_STATES.HOME);
   state.history = [];
   checkpoint('task', greet);
   state.progress = null;
   state.flow = null;
+  state.submitting = false;
   present('choice', {
     id: 'greet',
     screen: 'home',
@@ -876,6 +901,7 @@ async function intentFromAi(text) {
 function showStatic(screen) {
   stopListening();
   stopSpeaking();
+  transitionTo(screen === 'saved' ? APP_STATES.SAVED_DETAILS : APP_STATES.HELP);
   state.screen = screen;
   state.kind = 'none';
   state.spec = { id: screen };
@@ -889,7 +915,9 @@ const billStep = (n) => { state.flow = 'bill'; state.progress = { kind: 'step', 
 
 function openBill() {
   state.bill = freshBill();
+  state.confirmedBill = freshBill();
   state.fails = {};
+  state.submitting = false;
   askName([S('formOpened')]);
 }
 
@@ -930,6 +958,7 @@ function afterBillField(field) {
 const nameSpell = () => ({ mode: 'letters', field: 'name', onDone: (v) => acceptName(titleCase(v), titleCase(v), false) });
 
 function askName(before = []) {
+  transitionTo(APP_STATES.NAME);
   checkpoint('name', askName);
   billStep(1);
   present('value', {
@@ -957,17 +986,32 @@ function acceptName(heard, english, low, before = []) {
   state.bill.name = english;
   confirmText({
     field: 'name', label: I18N.fieldName, spoken: heard, shown: english, low, before,
-    onYes: () => afterBillField('name'),
+    onYes: () => {
+      state.confirmedBill.name = english;
+      state.confirmedBill.nameHeard = heard;
+      afterBillField('name');
+    },
     onNo: () => {
-      state.bill.name = ''; state.bill.nameHeard = '';
+      state.bill.name = state.confirmedBill.name;
+      state.bill.nameHeard = state.confirmedBill.nameHeard;
       if (rejected('name') >= 2) offerSpell(nameSpell(), () => askName([S('okay')]));
       else askName([S('okay')]);
     },
   });
 }
 
-function askConsumer(before = []) { checkpoint('consumer', askConsumer); billStep(2); present('value', numberSpec('consumer'), { before }); }
-function askMobile(before = []) { checkpoint('mobile', askMobile); billStep(3); present('value', numberSpec('mobile'), { before }); }
+function askConsumer(before = []) {
+  if (!transitionTo(APP_STATES.CONSUMER_NUMBER)) { askName(); return; }
+  checkpoint('consumer', askConsumer);
+  billStep(2);
+  present('value', numberSpec('consumer'), { before });
+}
+function askMobile(before = []) {
+  if (!transitionTo(APP_STATES.MOBILE_NUMBER)) { askConsumer(); return; }
+  checkpoint('mobile', askMobile);
+  billStep(3);
+  present('value', numberSpec('mobile'), { before });
+}
 const askBillNumber = (field) => (field === 'consumer' ? askConsumer : askMobile);
 const numberLabelKey = (field) => (field === 'consumer' ? 'fieldConsumer' : 'fieldMobile');
 const numberLabel = (field) => (lang) => {
@@ -998,19 +1042,26 @@ function numberSpec(field) {
 }
 
 function takeNumber(field, digits, low, before = []) {
-  if (digits.length !== 10) {
+  const valid = field === 'consumer' ? validateConsumerNumber(digits) : String(digits).length === 10;
+  if (!valid) {
     if (state.kind === 'spell') state.valueSpec = numberSpec(field);
-    retryValue(E('lengthWrong', { n: digits.length, m: 10, label: numberLabel(field) }));
+    retryValue(E('lengthWrong', { n: String(digits).length, m: 10, label: numberLabel(field) }));
     return;
   }
   if (field === 'mobile' && !validateMobile(digits)) { retryValue(E('mobileStart')); return; }
   state.bill[field] = digits;
   confirmDigits({
     field, label: I18N[numberLabelKey(field)], digits, low, before,
-    onYes: () => afterBillField(field),
+    onYes: () => {
+      state.confirmedBill[field] = digits;
+      afterBillField(field);
+    },
     onNo: () => {
-      if (rejected(field) >= 2) offerSpell(numberSpell(field), () => askWhichPart(field));
-      else askWhichPart(field);
+      if (rejected(field) >= 2) {
+        offerSpell(numberSpell(field), () => askWhichPart(field));
+      } else {
+        askWhichPart(field);
+      }
     },
   });
 }
@@ -1028,7 +1079,11 @@ function askWhichPart(field) {
       { id: 'all', label: t('partAll'), sub: groupDigits(d), words: I18N.partWords.all },
     ],
     onPick: (id) => {
-      if (id === 'all') { state.bill[field] = ''; askBillNumber(field)([S('okay')]); return; }
+      if (id === 'all') {
+        state.bill[field] = state.confirmedBill[field];
+        askBillNumber(field)([S('okay')]);
+        return;
+      }
       askPart(field, id);
     },
   });
@@ -1061,6 +1116,7 @@ const loginLabel = (key, lang = DL()) => (I18N.loginLabels[key] ? I18N.loginLabe
 const LOGIN_ICONS = { home: '🏠', college: '🎓' };
 
 function askLogin(before = []) {
+  if (!transitionTo(APP_STATES.LOGIN)) { askMobile(); return; }
   const logins = getLogins();
   if (!logins.length) { askReview(before); return; }
   checkpoint('login', askLogin);
@@ -1088,6 +1144,7 @@ function askLogin(before = []) {
 
 function skipLogin() {
   state.bill.login = null;
+  state.confirmedBill.login = null;
   askReview([S('loginSkipped')]);
 }
 
@@ -1106,10 +1163,11 @@ function askLoginTap(key) {
   });
 }
 
-// The big Confirm button: a pretend fingerprint check, then the login fills.
+// The big Confirm button: a simulated biometric check, then the credential reference fills.
 function tapFingerprint() {
   const spec = state.spec;
-  if (state.kind !== 'tap' || !spec || !spec.loginKey) return;
+  if (state.kind !== 'tap' || !spec || !spec.loginKey || spec._tapped) return;
+  spec._tapped = true;
   stopListening();
   stopSpeaking();
   const fp = $('btn-fingerprint');
@@ -1120,8 +1178,14 @@ function tapFingerprint() {
     if (state.spec !== spec) return;
     const login = getLogins().find((l) => l.key === spec.loginKey);
     if (!login) { askLogin(); return; }
-    // Only the username and the length are used: storage holds no password, only a hash.
-    state.bill.login = { key: login.key, username: login.username, length: login.secret.length };
+    // Only the username, credentialRef and dot length are used: storage holds no plaintext password.
+    state.bill.login = {
+      key: login.key,
+      username: login.username,
+      credentialRef: login.credentialRef || ('cred_' + login.key),
+      length: login.secret.length,
+    };
+    state.confirmedBill.login = state.bill.login;
     fp.dataset.state = 'done';
     $('fingerprint-label').textContent = '✓ ' + t('fingerprintDone');
     renderTap();
@@ -1137,6 +1201,7 @@ function fillLogin(key) {
 // ---------- 7–9. Review, success, save ----------
 
 function askReview(before = []) {
+  if (!transitionTo(APP_STATES.REVIEW)) { askMobile(); return; }
   checkpoint('review', askReview);
   billStep(5);
   const b = state.bill;
@@ -1180,7 +1245,11 @@ function askWhichField() {
 }
 
 function pay() {
+  if (state.bill.paid || state.submitting) return;
+  if (!transitionTo(APP_STATES.PAYMENT_SUCCESS)) return;
+  state.submitting = true;
   state.bill.paid = true;
+  state.confirmedBill.paid = true;
   state.history = [];
   billStep(6);
   present('choice', {
@@ -1190,15 +1259,20 @@ function pay() {
     options: [{ id: 'continue', label: t('continueBtn'), words: I18N.continueWords, primary: true }],
     onPick: () => askSave(),
   });
+  state.submitting = false;
 }
 
 const SAVE_FIELDS = ['name', 'consumer', 'mobile'];
 
 function askSave() {
+  if (!transitionTo(APP_STATES.SAVE_DETAILS)) return;
   checkpoint('save', askSave);
   billStep(7);
   const b = state.bill;
+  let savedOnce = false;
   const doSave = () => {
+    if (savedOnce) return;
+    savedOnce = true;
     const details = {};
     for (const key of SAVE_FIELDS) {
       const input = document.querySelector('#save-cards input[data-key="' + key + '"]');
@@ -1220,6 +1294,7 @@ function askSave() {
 }
 
 function finish(before = []) {
+  clearSessionData();
   greet([...before, S('allDone')]);
 }
 
@@ -1253,6 +1328,7 @@ function newPaper(source, isSample) {
 }
 
 function askPaper(before = []) {
+  transitionTo(APP_STATES.DOCUMENT_UPLOAD);
   checkpoint('paper', askPaper);
   state.flow = 'paper';
   state.progress = null;
@@ -1330,6 +1406,7 @@ function usePhoto(source, isSample, previewSrc) {
 }
 
 function askConsent() {
+  if (!transitionTo(APP_STATES.DOCUMENT_ANALYSIS)) { askPaper(); return; }
   present('confirm', {
     screen: 'detected',
     ask: () => [S(aiEnabled() ? 'askConsentAi' : 'askConsentLocal')],
@@ -1347,6 +1424,7 @@ async function readPaper() {
   render();
   speak([S('reading')]);
   const p = state.paper;
+  if (!p) { askPaper(); return; }
   let form;
   try {
     if (p.isSample) {
@@ -1365,11 +1443,22 @@ async function readPaper() {
     }
   } catch (e) {
     console.warn(e);
-    if (run === flowRun) askPaper([E('readFailed')]);
+    if (run !== flowRun) return;
+    present('choice', {
+      screen: 'detected',
+      ask: () => [E('aiUnavailable')],
+      help: 'helpChoice',
+      options: [
+        { id: 'retry', label: t('retry'), icon: '↻', words: I18N.retakeWords },
+        { id: 'sample', label: t('useSampleInstead'), icon: '📄', words: I18N.sampleWords },
+      ],
+      onPick: (id) => (id === 'retry' ? readPaper() : useSample()),
+      onBack: () => askPaper(),
+    });
     return;
   }
   if (run !== flowRun) return;
-  if (!form.readable || !form.fields.length) { askPaper([E('blurTip')]); return; }
+  if (!validateFormDefinition(form)) { askPaper([E('blurTip')]); return; }
   p.form = form;
   p.ai = aiEnabled() && !p.mock;
   askFormTitle(p.mock ? [S('mockNotice')] : []);
@@ -1378,6 +1467,7 @@ async function readPaper() {
 const formTitle = (lang = DL()) => inLang(state.paper.form.title_local, lang) || state.paper.form.title;
 
 function askFormTitle(before = []) {
+  if (!transitionTo(APP_STATES.FORM_CONFIRMATION)) { askPaper(); return; }
   checkpoint('formTitle', askFormTitle);
   present('confirm', {
     screen: 'detected',
@@ -1408,6 +1498,7 @@ function askPurpose(before = []) {
     ],
     onPick: (id) => {
       state.paper.forWhom = id;
+      transitionTo(APP_STATES.FIELD_COLLECTION);
       if (state.paper.ai) aiFormStep('');
       else askField(0);
     },
@@ -1563,6 +1654,7 @@ const optionLabels = (f, lang) => (f.options_local ? inLang(f.options_local, lan
 const DIGIT_TYPES = { phone: 10, aadhaar: 12, account: 18, number: 0 };
 
 function askField(i, before = []) {
+  transitionTo(APP_STATES.FIELD_COLLECTION);
   const p = state.paper;
   const fields = p.form.fields;
   if (i >= fields.length) { showOverlay(before); return; }
@@ -1755,6 +1847,7 @@ function ensurePdf() {
 }
 
 function downloadPdf() {
+  transitionTo(APP_STATES.DOWNLOAD);
   const a = document.createElement('a');
   a.href = ensurePdf();
   a.download = 'vaaniform-filled-form.pdf';
@@ -1764,11 +1857,13 @@ function downloadPdf() {
 }
 
 function previewPdf() {
+  transitionTo(APP_STATES.PDF_PREVIEW);
   window.open(ensurePdf(), '_blank', 'noopener');
 }
 
 // Print the filled form as an image page (works without a PDF viewer).
 function printForm() {
+  transitionTo(APP_STATES.DOWNLOAD);
   const url = buildPdfCanvas().toDataURL('image/jpeg', 0.92);
   const frame = document.createElement('iframe');
   frame.style.cssText = 'position:fixed;width:0;height:0;border:0;';
@@ -1781,6 +1876,7 @@ function printForm() {
 }
 
 function showOverlay(before = []) {
+  transitionTo(APP_STATES.PDF_PREVIEW);
   checkpoint('overlay', showOverlay);
   state.progress = null;
   present('choice', {
@@ -1862,6 +1958,7 @@ function updateStaticLabels() {
   $('api-key-clear').textContent = L('aiKeyClear');
   $('settings-close').textContent = L('close');
   $('ai-mode').textContent = L(aiEnabled() ? 'aiModeLive' : 'aiModeMock');
+  $('ai-proxy-note').textContent = L('aiProxyNote');
   $('keypad').setAttribute('aria-label', L('keypadLabel'));
   $('key-del').setAttribute('aria-label', L('btnDelete'));
   $('key-done').setAttribute('aria-label', L('btnDone'));
@@ -1870,6 +1967,8 @@ function updateStaticLabels() {
   if (state.lang) $('sel-speak').value = state.lang;
   $('sel-show').value = DL();
   document.querySelectorAll('.hear-text').forEach((el) => { el.textContent = L('hearLanguage'); });
+  const retryBtn = $('btn-mic-retry');
+  if (!retryBtn.hidden) retryBtn.textContent = L('micTryAgain');
 }
 
 function renderProgress() {
@@ -1957,7 +2056,8 @@ function renderAnswers() {
   const spec = state.spec || {};
   const kind = state.kind;
   const act = (label, fn) => () => {
-    if (state.spec !== spec) return;
+    if (state.spec !== spec || spec._acted) return;
+    spec._acted = true;
     stopListening();
     stopSpeaking();
     if (label) setTranscript(label);
@@ -1993,7 +2093,8 @@ function renderAnswers() {
   } else if (kind === 'ai') {
     for (const q of spec.quickReplies || []) {
       box.append(button(q.display, 'option-btn', () => {
-        if (state.spec !== spec) return;
+        if (state.spec !== spec || spec._acted) return;
+        spec._acted = true;
         state.transcript = { main: q.display, orig: twoLanguages() && q.spoken !== q.display ? '🎤 ' + q.spoken : '' };
         aiFormStep(q.spoken);
       }));
@@ -2308,11 +2409,20 @@ document.querySelectorAll('.lang-hear').forEach((b) => b.addEventListener('click
   const lang = b.dataset.hear;
   speak([mk(I18N.nativeName[lang] + '. ' + I18N.askLanguage[lang], '', '', lang)], { force: true });
 }));
-$('btn-speak-language').addEventListener('click', () => { stopSpeaking(); listenForLanguage(); });
+$('btn-speak-language').addEventListener('click', async () => {
+  stopSpeaking();
+  const perm = await micManager.ensurePermission();
+  if (perm === MIC_STATES.PERMISSION_DENIED || perm === MIC_STATES.UNAVAILABLE) {
+    micUnavailable();
+    return;
+  }
+  listenForLanguage();
+});
 
 document.querySelectorAll('#s-home [data-option]').forEach((b) => b.addEventListener('click', () => {
   const spec = state.spec;
-  if (state.kind !== 'choice' || spec.id !== 'greet') return;
+  if (state.kind !== 'choice' || spec.id !== 'greet' || spec._acted) return;
+  spec._acted = true;
   stopListening();
   stopSpeaking();
   spec.onPick(b.dataset.option);
@@ -2333,7 +2443,19 @@ document.querySelectorAll('[data-cmd]').forEach((b) => b.addEventListener('click
   runCommand(b.dataset.cmd);
 }));
 
-micEl.addEventListener('click', () => {
+$('btn-mic-retry').addEventListener('click', async () => {
+  const perm = await micManager.recheckPermission();
+  if (perm === MIC_STATES.PERMISSION_GRANTED) {
+    showNotice('');
+    render();
+    if (state.kind === 'language') listenForLanguage();
+    else listenNow();
+  } else {
+    micUnavailable();
+  }
+});
+
+micEl.addEventListener('click', async () => {
   if (state.listening || afterSpeaking || state.cycle) {
     const wasCycle = state.cycle;
     stopListening();
@@ -2342,6 +2464,11 @@ micEl.addEventListener('click', () => {
   }
   stopSpeaking();
   state.tries = 0;
+  const perm = await micManager.ensurePermission();
+  if (perm === MIC_STATES.PERMISSION_DENIED || perm === MIC_STATES.UNAVAILABLE) {
+    micUnavailable();
+    return;
+  }
   if (state.kind === 'language') listenForLanguage();
   else listenNow();
 });
@@ -2413,16 +2540,33 @@ $('voice-test').addEventListener('click', () => {
   stopListening();
   speak([S(state.lang ? 'askName' : 'askLanguage')], { force: true });
 });
-if (synth && synth.addEventListener) synth.addEventListener('voiceschanged', () => { if ($('settings').open) fillVoiceSettings(); });
+if (voiceManager.synth && voiceManager.synth.addEventListener) {
+  voiceManager.synth.addEventListener('voiceschanged', () => { if ($('settings').open) fillVoiceSettings(); });
+}
 
-// The photo never outlives the page.
-window.addEventListener('pagehide', clearPhoto);
+// Temporary document photos and voice resources are cleaned up when the session ends.
+window.addEventListener('pagehide', () => {
+  clearPhoto();
+  clearSessionData();
+  voiceManager.destroy();
+});
 
 // ---------- Start ----------
 
 seedDemoLogins();
-if (!Recognition) micUnavailable();
+micManager.init().then(() => {
+  if (!micManager.isAvailable()) micUnavailable();
+});
 render();
 
-// For tests.html.
-window.VF = { state, CONFIG, runCommand };
+// For tests.html and inspection.
+window.VF = {
+  state,
+  APP_STATES,
+  MIC_STATES,
+  CONFIG,
+  runCommand,
+  micManager,
+  voiceManager,
+  transitionTo,
+};

@@ -1,36 +1,44 @@
-// VaaniForm — chat edition.
+// VaaniForm — screens and voice flow.
 //
-// The conversation is a chat. Every line the bot says becomes a message: large in the
-// language the person reads ("Show in"), small in the language they speak ("I speak"),
-// and spoken aloud in the language they speak. What the person says becomes their own
-// message, translated into the reading language with the original underneath.
-//
-// Every question is one "step" shown with present(kind, spec):
-//   choice  — pick one of spec.options (chips, or say a word)
-//   confirm — yes / no (spec.onYes, spec.onNo)
+// The app is a set of screens (welcome, language, home, the voice assistant, login,
+// bill review, success, save, upload, detected form, completed form). Every question
+// is one "step" shown with present(kind, spec):
+//   choice  — pick one of spec.options (buttons, or say a word)
+//   confirm — yes / no (spec.onYes, spec.onNo); spec.answer shows the answer card
 //   value   — free answer (spec.onValue); spec.digits > 0 listens across pauses for a number
 //   spell   — one letter or digit at a time, each echoed
 //   tap     — wait for the big Confirm button (stands in for a fingerprint)
 //   ai      — the AI is filling a form with the person; answers go to aiFormStep()
 //   info    — say something, then spec.then()
+// spec.screen picks the screen (default: the voice assistant, "stage").
 // Commands work at any step: repeat, go back, change it, skip, help (and spell).
+//
+// Text: large in the reading language ("Show text in"), with the speaking language
+// small underneath when they differ. Speech (when the voice is on) is in the speaking language.
 
 const params = new URLSearchParams(location.search);
 const CONFIG = {
   silenceMs: Number(params.get('silence')) || 6000,   // "I could not hear you" after this long
   idleMs: Number(params.get('idle')) || 2500,         // an answer is finished after this pause
+  fingerprintMs: Number(params.get('fp')) || 900,     // the pretend fingerprint check
   minConfidence: 0.6,
-  maxTries: 3,                                        // then show the keypad and put the cursor in the text box
+  maxTries: 3,                                        // then show the keypad and text box
 };
 
 const freshBill = () => ({ name: '', nameHeard: '', consumer: '', mobile: '', login: null, paid: false });
 
 const state = {
   lang: null,            // the language the person speaks (speech in and out)
-  displayLang: null,     // the language messages are shown in
+  displayLang: null,     // the language text is shown in
   displayChosen: false,
-  kind: 'language',
-  spec: { id: 'language' },
+  screen: 'welcome',
+  kind: 'none',
+  spec: { id: 'welcome' },
+  view: { feedback: [], lines: [] },    // what the current question shows
+  transcript: null,                     // { main, orig, live, translating }
+  flash: null,                          // 'error' | 'success' for a moment
+  progress: null,                       // { kind: 'step' | 'question', n, m }
+  typeOpen: false,
   valueSpec: null,
   tries: 0,
   fallbackShown: false,
@@ -50,9 +58,6 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
-const chatEl = $('chat');
-const noticeEl = $('notice');
-const liveEl = $('live');
 const micEl = $('mic');
 const micStatusEl = $('mic-status');
 const inputEl = $('text-input');
@@ -67,9 +72,8 @@ function tl(key, lang) {
   const v = I18N[key];
   return v[lang] != null ? v[lang] : v.en;
 }
-const t = (key) => tl(key, DL());     // labels on buttons and the screen
+const t = (key) => tl(key, state.lang ? DL() : 'en');
 
-// A value for one language: a function of the language, a { hi, te, en } map, or a plain string.
 function inLang(v, lang) {
   if (typeof v === 'function') return v(lang);
   if (v && typeof v === 'object' && !Array.isArray(v)) return v[lang] != null ? v[lang] : v.en;
@@ -79,12 +83,13 @@ function fl(key, vars, lang) {
   return tl(key, lang).replace(/\{(\w+)\}/g, (_, k) => (vars[k] == null ? '' : inLang(vars[k], lang)));
 }
 
-// A line the bot says. say: spoken aloud (speaking language). show: the message text
-// (reading language). orig: the small text under it (speaking language).
+// A line: say is spoken aloud (speaking language); show is the text on screen
+// (reading language); orig is the small text under it (speaking language).
 const mk = (say, show = say, orig = say, lang) => ({ say, show, orig, lang });
 const S = (key, vars = {}) => mk(fl(key, vars, SL()), fl(key, vars, DL()), fl(key, vars, SL()));
+const E = (key, vars = {}) => ({ ...S(key, vars), tone: 'error' });   // a problem, shown in red
+const SAY = (sayKey, showKey, vars = {}) => mk(fl(sayKey, vars, SL()), fl(showKey, vars, DL()), fl(showKey, vars, SL()));
 
-// "9876543210" → "98765 43210"; 12 digits → "1234 5678 9012".
 function groupDigits(d) {
   d = String(d || '');
   if (d.length === 10) return d.slice(0, 5) + ' ' + d.slice(5);
@@ -166,12 +171,19 @@ function savedValue(key) {
   const s = getSavedDetails()[key];
   return s ? s.value : '';
 }
+const savedPhraseFor = (key, lang) => {
+  const s = getSavedDetails()[key];
+  return (s && s.label) || I18N.savedPhrase[key][lang];
+};
 
+// "my name", "मेरा नाम", or the person's own label for it.
 function isSavedRequest(text, key) {
-  if (!savedValue(key)) return false;
+  const saved = getSavedDetails()[key];
+  if (!saved) return false;
   const words = wordsOf(text);
   const extra = ['use', 'saved', 'the', 'इस्तेमाल', 'करो', 'करें', 'वाला', 'వాడు', 'వాడండి', 'దాచిన'];
-  return Object.values(I18N.savedPhrase[key]).some((phrase) => {
+  const phrases = [...Object.values(I18N.savedPhrase[key]), saved.label].filter(Boolean);
+  return phrases.some((phrase) => {
     if (!hasPhrase(words, phrase)) return false;
     const rest = words.filter((w) => !wordsOf(phrase).includes(w) && !extra.includes(w) && !PARSER_LOOKUP.fillers.has(w));
     return rest.length === 0;
@@ -180,107 +192,61 @@ function isSavedRequest(text, key) {
 
 function savedHintLine(key) {
   if (!savedValue(key)) return [];
-  return [S('savedHint', { phrase: I18N.savedPhrase[key] })];
+  return [S('savedHint', { phrase: (lang) => savedPhraseFor(key, lang) })];
 }
 
-// ---------- Chat messages ----------
+// ---------- What the screen shows ----------
 
-function scrollChat() {
-  requestAnimationFrame(() => { chatEl.scrollTop = chatEl.scrollHeight; });
+function showNotice(text) {
+  const el = $('notice');
+  el.textContent = text || '';
+  el.hidden = !text;
 }
 
-function addMessage(who, main, mainLang, small, smallLang) {
-  const el = document.createElement('div');
-  el.className = 'msg ' + who;
-  const m = document.createElement('p');
-  m.className = 'msg-main';
-  m.textContent = main;
-  if (mainLang) m.lang = mainLang;
-  el.append(m);
-  if (small) {
-    const s = document.createElement('p');
-    s.className = 'msg-orig';
-    s.textContent = small;
-    if (smallLang) s.lang = smallLang;
-    el.append(s);
-  }
-  chatEl.append(el);
-  scrollChat();
-  return el;
+let flashTimer = null;
+function flash(kind) {
+  state.flash = kind;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { state.flash = null; updateMicStatus(); }, kind === 'success' ? 900 : 2200);
+  updateMicStatus();
 }
 
-function addCard(className) {
-  const el = document.createElement('section');
-  el.className = 'card ' + (className || '');
-  chatEl.append(el);
-  scrollChat();
-  return el;
-}
-
-function addBotMessage(lines) {
-  const sep = lines.some((l) => l.lang) ? '\n' : ' ';
-  const show = lines.map((l) => l.show).filter(Boolean).join(sep);
-  const orig = lines.map((l) => l.orig).filter(Boolean).join(sep);
-  const el = addMessage('bot', show, state.lang ? DL() : null, twoLanguages() && orig !== show ? orig : '', SL());
-  const r = document.createElement('button');
-  r.type = 'button';
-  r.className = 'replay';
-  r.textContent = '🔊';
-  r.setAttribute('aria-label', t('replay'));
-  r.addEventListener('click', () => { stopListening(); speak(lines, { bubble: false }); });
-  el.append(r);
-  return el;
-}
-
-function addThinking() {
-  const el = addMessage('bot thinking', t('thinking'), DL());
-  return el;
-}
-
-// Aadhaar, PAN and account answers are never shown in full in a message.
+// What the person said: shown in the transcript card.
 function maskedText(text) {
   if (!/[0-9०-९౦-౯]/.test(text)) return text;   // "yes", "skip": nothing to hide
   const v = parseLettersAndDigits(text) || String(text).replace(/\s+/g, '');
   return maskValue(v);
 }
 
-function addUserMessage(text, { sensitive = false } = {}) {
-  return addMessage('user', sensitive ? maskedText(text) : text, SL());
+function setTranscript(text, { sensitive = false } = {}) {
+  state.transcript = { main: sensitive ? maskedText(text) : text, orig: '', translating: false };
+  renderTranscript();
 }
 
-// Show the translation large and the person's own words small underneath.
-function setUserTranslation(el, translated) {
-  el.classList.remove('translating');
-  const main = el.querySelector('.msg-main');
-  const original = main.textContent;
-  if (!translated || translated.trim() === original.trim()) return;
-  main.textContent = translated;
-  main.lang = DL();
-  let small = el.querySelector('.msg-orig');
-  if (!small) { small = document.createElement('p'); small.className = 'msg-orig'; el.append(small); }
-  small.textContent = '🎤 ' + original;
-  small.lang = SL();
+function setTranscriptTranslation(translated) {
+  const tr = state.transcript;
+  if (!tr) return;
+  tr.translating = false;
+  if (translated && translated.trim() !== tr.main.trim()) {
+    tr.orig = '🎤 ' + tr.main;
+    tr.main = translated;
+  }
+  renderTranscript();
 }
 
 let toldNoTranslation = false;
-function translateUserMessage(el, text) {
+function translateAnswer(text) {
   if (!twoLanguages()) return;
   if (!aiEnabled()) {
-    if (!toldNoTranslation) { toldNoTranslation = true; addMessage('bot system', t('translationNeedsKey'), DL()); }
+    if (!toldNoTranslation) { toldNoTranslation = true; showNotice(t('translationNeedsKey')); }
     return;
   }
-  el.classList.add('translating');
-  aiTranslate(text, SL(), DL()).then((tr) => setUserTranslation(el, tr)).catch(() => el.classList.remove('translating'));
-}
-
-function showNotice(text) {
-  noticeEl.textContent = text || '';
-  noticeEl.hidden = !text;
-}
-
-function showLive(text) {
-  liveEl.textContent = text ? '🎤 ' + text : '';
-  liveEl.hidden = !text;
+  const tr = state.transcript;
+  tr.translating = true;
+  renderTranscript();
+  aiTranslate(text, SL(), DL())
+    .then((out) => { if (state.transcript === tr) setTranscriptTranslation(out); })
+    .catch(() => { tr.translating = false; renderTranscript(); });
 }
 
 // ---------- Speaking ----------
@@ -290,9 +256,22 @@ let speakRun = 0;
 let afterSpeaking = null;
 const liveUtterances = [];
 
+const voicePrefs = getVoicePrefs();
+if (params.get('voice') === 'on') voicePrefs.on = true;
+if (params.get('voice') === 'off') voicePrefs.on = false;
+function saveVoicePrefs() {
+  const { on, rate, pitch, volume, voices } = voicePrefs;
+  setVoicePrefs({ on, rate, pitch, volume, voices });
+}
+
+const voicesFor = (code) => (synth ? synth.getVoices() : [])
+  .filter((v) => v.lang.replace('_', '-') === code || v.lang.replace('_', '-').startsWith(code.slice(0, 2)));
+
 function pickVoice(code) {
   if (!synth) return null;
   const voices = synth.getVoices();
+  const chosen = voicePrefs.voices[code];
+  if (chosen) { const v = voices.find((x) => x.name === chosen); if (v) return v; }
   return voices.find((v) => v.lang === code)
       || voices.find((v) => v.lang.replace('_', '-').startsWith(code.slice(0, 2)))
       || null;
@@ -305,7 +284,9 @@ function speakOne(text, lang) {
     u.lang = I18N.speechCode[lang || 'en'];
     const voice = pickVoice(u.lang);
     if (voice) u.voice = voice;
-    u.rate = 0.9;
+    u.rate = voicePrefs.rate;
+    u.pitch = voicePrefs.pitch;
+    u.volume = voicePrefs.volume;
     liveUtterances.push(u);
     const done = (result) => {
       const i = liveUtterances.indexOf(u);
@@ -318,12 +299,13 @@ function speakOne(text, lang) {
   });
 }
 
-// Show the lines as one message and speak them. Resolves 'ok', 'cancelled' or 'blocked'.
-async function speak(lines, { bubble = true } = {}) {
+// Speak lines (only when the voice is on, or force: the Listen button).
+// Resolves 'ok', 'cancelled' or 'blocked'.
+async function speak(lines, { force = false } = {}) {
   const run = ++speakRun;
   if (synth) synth.cancel();
+  if (!voicePrefs.on && !force) { setSpeaking(false); return 'ok'; }
   setSpeaking(true);
-  if (bubble && lines.length) addBotMessage(lines);
   let outcome = 'ok';
   for (const l of lines) {
     if (run !== speakRun) { outcome = 'cancelled'; break; }
@@ -361,32 +343,49 @@ let currentHear = null;
 function setListening(on, lang) {
   state.listening = on;
   state.listenLang = on ? lang : null;
-  micEl.classList.toggle('listening', on);
   micEl.setAttribute('aria-pressed', String(on));
-  if (!on) showLive('');
+  if (!on && state.transcript && state.transcript.live) { state.transcript = null; renderTranscript(); }
   updateMicStatus();
 }
 
+function micState() {
+  if (!state.micAvailable) return 'idle';
+  if (state.listening) return 'listening';
+  if (state.kind === 'busy') return 'processing';
+  if (state.speaking) return 'speaking';
+  if (state.flash) return state.flash;
+  return 'idle';
+}
+
 function updateMicStatus(text) {
+  const st = micState();
+  micEl.dataset.state = st;
+  micEl.querySelector('.mic-state-icon').textContent = st === 'success' ? '✓' : '';
+  micStatusEl.className = 'mic-status ' + st;
   if (text) { micStatusEl.textContent = text; return; }
   const lg = state.lang ? DL() : 'en';
-  if (!state.micAvailable) micStatusEl.textContent = I18N.micOff[lg];
-  else if (state.listening) micStatusEl.textContent = I18N.listening[lg] + (state.lang ? '' : ' ' + I18N.nativeName[state.listenLang]);
-  else if (state.speaking || afterSpeaking || state.cycle || state.kind === 'busy') micStatusEl.textContent = I18N.wait[lg];
-  else micStatusEl.textContent = I18N.tapToSpeak[lg];
+  const say = (key) => tl(key, lg);
+  let label;
+  if (!state.micAvailable) label = say('micOff');
+  else if (st === 'listening') label = say('listening') + (state.lang ? '' : ' ' + I18N.nativeName[state.listenLang]);
+  else if (st === 'processing') label = say('processing');
+  else if (st === 'speaking') label = say('speakingNow');
+  else if (st === 'error') label = say('speakAgain');
+  else if (st === 'success') label = say('answerGot');
+  else if (afterSpeaking || state.cycle) label = say('wait');
+  else label = say('tapToSpeak');
+  micStatusEl.textContent = label;
+  micEl.setAttribute('aria-label', label);
 }
 
 function micUnavailable() {
   state.micAvailable = false;
   stopListening();
-  micEl.classList.add('no-mic');
+  micEl.disabled = true;
   showNotice(state.lang ? t('micUnavailable') : allLanguages('micUnavailable'));
-  renderDock();
+  render();
 }
 
-// Listen once. digits > 0: keep listening across pauses until that many digits are
-// heard or the person pauses. free: keep listening across pauses until they pause.
-// Gives up after CONFIG.silenceMs of silence.
 function hear({ lang, digits = 0, free = false, alternatives = 3 }) {
   return new Promise((resolve) => {
     if (!Recognition) { resolve({ status: 'blocked' }); return; }
@@ -435,10 +434,10 @@ function hear({ lang, digits = 0, free = false, alternatives = 3 }) {
         if (r.isFinal) { finals.push(r[0].transcript); finalConf.push(r[0].confidence); } else interim += r[0].transcript;
       }
       const text = textSoFar();
-      if (!(state.spec && state.spec.sensitive)) showLive(text);
+      // Live transcription (never for sensitive numbers).
+      if (!(state.spec && state.spec.sensitive)) { state.transcript = { main: text, orig: '', live: true }; renderTranscript(); }
       if (digits) {
         state.preview = parseSpokenNumber(text).digits;
-        renderCards();
         if (parseSpokenNumber(finals.join(' ')).digits.length >= digits) { stop(); return; }
       }
       clearTimeout(idleTimer);
@@ -509,17 +508,20 @@ async function present(kind, spec, { before = [], instead = null } = {}) {
   stopListening();
   const run = ++flowRun;
   const prev = state.spec;
-  if (spec !== prev) state.tries = 0;
+  if (spec !== prev) { state.tries = 0; state.transcript = null; state.typeOpen = false; }
   if (!prev || !spec.field || spec.field !== prev.field || kind === 'spell') state.fallbackShown = false;
   state.kind = kind;
   state.spec = spec;
+  state.screen = spec.screen || 'stage';
   if (state.atCheckpoint === run) state.checkpointSpec = spec;
   if (kind === 'value') state.valueSpec = spec;
   state.preview = '';
   state.typed = '';
+  const lines = instead || (spec.ask ? spec.ask() : []);
+  state.view = { feedback: before, lines };
   if (state.micAvailable) showNotice('');
   render();
-  const outcome = await speak([...before, ...(instead || (spec.ask ? spec.ask() : []))]);
+  const outcome = await speak([...before, ...lines]);
   if (run !== flowRun) return;
   if (kind === 'info') { if (outcome !== 'cancelled') spec.then(); return; }
   if (outcome === 'cancelled') return;
@@ -527,14 +529,14 @@ async function present(kind, spec, { before = [], instead = null } = {}) {
 }
 
 function retryValue(messageLine) {
-  present('value', state.valueSpec, { instead: [messageLine, ...state.valueSpec.ask()] });
+  present('value', state.valueSpec, { before: [messageLine] });
 }
 
 async function listenNow() {
   const spec = state.spec;
   const kind = state.kind;
-  if (!spec || kind === 'info' || kind === 'busy' || kind === 'language') return;
-  if (!state.micAvailable) { renderDock(); return; }
+  if (!spec || ['info', 'busy', 'language', 'none'].includes(kind)) return;
+  if (!state.micAvailable) { render(); return; }
   if (state.speaking) { afterSpeaking = listenNow; updateMicStatus(); return; }
   const run = flowRun;
   const lang = kind === 'spell' && spec.mode !== 'digits' ? 'en' : SL();
@@ -542,47 +544,47 @@ async function listenNow() {
   if (run !== flowRun) return;
   if (res.status === 'nothing' || res.status === 'error') { failedTry(); return; }
   if (res.status === 'blocked') { micUnavailable(); return; }
-  if (res.status === 'network') { showNotice(t('needsInternet')); state.fallbackShown = true; renderDock(); return; }
+  if (res.status === 'network') { showNotice(t('needsInternet')); state.fallbackShown = true; render(); return; }
   if (res.status !== 'ok') return;
   onUserInput(res.text, res.alternatives, res.confidence);
 }
 
 async function failedTry() {
   state.tries++;
-  state.preview = '';
-  renderCards();
   const run = flowRun;
+  flash('error');
   if (state.tries >= CONFIG.maxTries) {
     state.fallbackShown = true;
-    renderDock();
-    if (!$('fallback-keypad').hidden) $('key-done').focus(); else inputEl.focus();
-    await speak([S('couldNotHear'), S('useKeypad')]);
+    state.view = { ...state.view, feedback: [E('couldNotHear'), S('useKeypad')] };
+    render();
+    if (!$('fallback-keypad').hidden) $('key-done').focus(); else if (!$('type-area').hidden) inputEl.focus();
+    await speak(state.view.feedback);
     return;
   }
-  const outcome = await speak([S('couldNotHear')]);
+  state.view = { ...state.view, feedback: [E('couldNotHear')] };
+  renderQuestion();
+  const outcome = await speak([E('couldNotHear')]);
   if (run !== flowRun || outcome === 'cancelled') return;
   listenNow();
 }
 
-// Something the person said or typed.
 function onUserInput(text, alternatives, confidence, { typed = false } = {}) {
   const spec = state.spec;
   const kind = state.kind;
   if (kind === 'language') {
-    addUserMessage(text);
     const lang = matchLanguage(text);
     if (lang) chooseLanguage(lang); else showNotice(allLanguages('notUnderstood'));
     return;
   }
-  if (!spec || kind === 'info' || kind === 'busy') return;
+  if (!spec || ['info', 'busy', 'none'].includes(kind)) return;
   const sensitive = Boolean(spec.sensitive);
-  const el = addUserMessage(text, { sensitive });
+  setTranscript(text, { sensitive });
   if (kind === 'ai') {
     if (matchCommand(text) === 'repeat') { present('ai', spec); return; }
-    aiFormStep(text, { confidence, bubble: el });
+    aiFormStep(text, { confidence });
     return;
   }
-  if (!sensitive) translateUserMessage(el, text);
+  if (!sensitive) translateAnswer(text);
   if (typed && kind === 'spell') { state.spellBuffer = ''; spec.onDone(text.trim()); return; }
   if (typed && kind === 'value') {
     const cmd = matchCommand(text);
@@ -596,6 +598,7 @@ function onUserInput(text, alternatives, confidence, { typed = false } = {}) {
 function checkHeard(value, accept) {
   const back = { kind: state.kind, spec: state.spec };
   present('confirm', {
+    screen: back.spec.screen,
     field: back.spec.field,
     trusted: true,
     ask: () => [mk(fl('didYouSay', { value }, SL()), fl('didYouSay', { value }, DL()))],
@@ -619,14 +622,14 @@ function handleHeard(text, alternatives, confidence) {
     }
     const cmd = matchCommand(text);
     if (cmd) { runCommand(cmd); return; }
-    present('confirm', spec, { instead: [S('sayYesNo')] });
+    present('confirm', spec, { before: [E('sayYesNo')] });
     return;
   }
 
   if (kind === 'choice') {
     const pick = matchOption(alternatives, spec.options);
     if (pick) {
-      if (pick.click) { present('choice', spec, { instead: [S('pleaseTapPhoto')] }); return; }
+      if (pick.action) { pick.action(); listenNow(); return; }
       if (low) { checkHeard(pick.label, () => spec.onPick(pick.id)); return; }
       spec.onPick(pick.id);
       return;
@@ -639,8 +642,8 @@ function handleHeard(text, alternatives, confidence) {
     }
     if (spec.onUnmatched) { spec.onUnmatched(text); return; }
     const line = spec.notUnderstood ? spec.notUnderstood()
-      : S('choiceNotUnderstood', { options: spec.options.map((o) => o.label).join(', ') });
-    present('choice', spec, { instead: [line] });
+      : E('choiceNotUnderstood', { options: spec.options.filter((o) => o.words).map((o) => o.label).join(', ') });
+    present('choice', spec, { before: [line] });
     return;
   }
 
@@ -649,7 +652,7 @@ function handleHeard(text, alternatives, confidence) {
   if (kind === 'tap') {
     const cmd = matchCommand(text);
     if (cmd) { runCommand(cmd); return; }
-    present('tap', spec, { instead: [S('pleaseTapConfirm')] });
+    present('tap', spec, { before: [E('pleaseTapConfirm')] });
     return;
   }
 
@@ -662,14 +665,13 @@ function handleHeard(text, alternatives, confidence) {
 
 function answerConfirm(answer, spec = state.spec) {
   if (state.kind !== 'confirm' || state.spec !== spec) return;
-  if (answer === 'yes') spec.onYes();
-  else spec.onNo();
+  if (answer === 'yes') { flash('success'); spec.onYes(); } else spec.onNo();
 }
 
 function runCommand(cmd) {
   const spec = state.spec;
   const kind = state.kind;
-  if (!spec || kind === 'language' || kind === 'busy') return;
+  if (!spec || ['language', 'busy', 'none'].includes(kind)) return;
   if (kind === 'ai') {
     if (cmd === 'repeat') present('ai', spec);
     else aiFormStep({ back: 'go back', skip: 'skip', help: 'help', change: 'change it', spell: 'help' }[cmd]);
@@ -712,6 +714,8 @@ function startSpell(spell) {
   state.spellBuffer = '';
   present('spell', {
     ...spell,
+    screen: 'stage',
+    qLabel: state.spec && state.spec.qLabel,
     ask: () => [S(spell.mode === 'digits' ? 'spellStartDigits' : 'spellStartLetters')],
     help: spell.mode === 'digits' ? 'spellStartDigits' : 'spellStartLetters',
   });
@@ -719,12 +723,10 @@ function startSpell(spell) {
 
 const DONE_WORDS = [...I18N.doneWords, 'ho gaya', 'hogaya', 'bas', 'khatam', 'aipoyindi', 'ayipoyindi'];
 const DELETE_WORDS = [...I18N.deleteWords, 'mitao', 'hatao', 'teeseyi', 'tolaginchu'];
-
 const spellShown = () => (state.spec && state.spec.sensitive ? 'X'.repeat(state.spellBuffer.length) : state.spellBuffer.replace(/ /g, '␣'));
 
 function echoSpell(line) {
-  const buf = spellShown() || '…';
-  present('spell', state.spec, { instead: [mk(line.say, line.show + ' — ' + buf, line.orig + ' — ' + buf)] });
+  present('spell', state.spec, { before: [line] });
 }
 
 function handleSpell(text) {
@@ -733,31 +735,29 @@ function handleSpell(text) {
   if (hasAny(words, DONE_WORDS)) { finishSpell(); return; }
   if (hasAny(words, DELETE_WORDS)) {
     state.spellBuffer = state.spellBuffer.slice(0, -1);
-    renderDock();
     echoSpell(S('spellDeleted'));
     return;
   }
   const cmd = matchCommand(text);
   if (cmd && cmd !== 'spell') { runCommand(cmd); return; }
   const item = parseSpellItem(text, spec.mode);
-  if (!item) { echoSpell(S('spellNotUnderstood')); return; }
+  if (!item) { echoSpell(E('spellNotUnderstood')); return; }
   addSpellItem(item);
 }
 
 function addSpellItem(item) {
   const spec = state.spec;
   state.spellBuffer += item;
-  renderDock();
   if (spec.maxLen && state.spellBuffer.length >= spec.maxLen) { finishSpell(); return; }
   if (item === ' ') echoSpell(S('spellSpace'));
-  else if (/\d/.test(item)) echoSpell(mk(I18N.digitWords[SL()][Number(item)], item, item));
+  else if (/\d/.test(item)) echoSpell(mk(I18N.digitWords[SL()][Number(item)], spec.sensitive ? 'X' : item, spec.sensitive ? 'X' : item));
   else echoSpell(mk(item, item, item));
 }
 
 function finishSpell() {
   const spec = state.spec;
   const value = state.spellBuffer.trim();
-  if (!value) { echoSpell(S('spellEmpty')); return; }
+  if (!value) { echoSpell(E('spellEmpty')); return; }
   state.spellBuffer = '';
   spec.onDone(value);
 }
@@ -765,6 +765,7 @@ function finishSpell() {
 function offerSpell(spell, otherwise) {
   present('confirm', {
     field: spell.field,
+    qLabel: state.spec && state.spec.qLabel,
     ask: () => [S('spellOffer')],
     onYes: () => startSpell(spell),
     onNo: otherwise,
@@ -777,7 +778,18 @@ function rejected(field) {
   return state.fails[field];
 }
 
-// ---------- Language ----------
+// ---------- 1–2. Welcome and language ----------
+
+function showLanguage({ listen = true } = {}) {
+  stopListening();
+  state.screen = 'language';
+  state.kind = 'language';
+  state.spec = { id: 'language' };
+  state.progress = null;
+  render();
+  const lines = I18N.order.map((lang) => mk(I18N.askLanguage[lang], '', '', lang));
+  speak(lines).then((o) => { if (o === 'ok' && listen && state.kind === 'language') listenForLanguage(); });
+}
 
 async function listenForLanguage() {
   if (!state.micAvailable) return;
@@ -788,14 +800,15 @@ async function listenForLanguage() {
   for (let i = 0; i < I18N.order.length; i++) {
     const lang = I18N.order[i];
     if (i > 0) {
-      const outcome = await speak([mk(I18N.sayAgain[lang], I18N.sayAgain[lang], '', lang)]);
+      flash('error');
+      const outcome = await speak([mk(I18N.sayAgain[lang], '', '', lang)]);
       if (run !== langCycleRun || outcome !== 'ok') return;
     }
     const res = await hear({ lang, alternatives: 5 });
     if (run !== langCycleRun) return;
     if (res.status === 'ok') {
       const match = res.alternatives.map(matchLanguage).find(Boolean);
-      if (match) { state.cycle = false; addUserMessage(res.text); chooseLanguage(match); return; }
+      if (match) { state.cycle = false; chooseLanguage(match); return; }
     } else if (res.status === 'blocked') {
       state.cycle = false; micUnavailable(); return;
     } else if (res.status === 'network') {
@@ -817,26 +830,24 @@ function chooseLanguage(lang) {
   document.documentElement.lang = DL();
   if (state.micAvailable) showNotice(''); else showNotice(t('micUnavailable'));
   state.history = [];
-  // "हिन्दी चुनी गई।" is said and shown in the chosen language; in another reading
-  // language the message just shows the language name with a tick.
-  const selected = DL() === lang ? I18N.languageSelected[lang] : I18N.nativeName[lang] + ' ✓';
-  greet([mk(I18N.languageSelected[lang], selected, I18N.languageSelected[lang])]);
+  flash('success');
+  greet([mk(I18N.languageSelected[lang], '', '')]);
 }
 
-function askLanguage() {
-  return speak(I18N.order.map((lang) => mk(I18N.askLanguage[lang], I18N.askLanguage[lang], '', lang)));
-}
-
-// ---------- Start ----------
+// ---------- 3. Home ----------
 
 function greet(before = []) {
+  state.history = [];
   checkpoint('task', greet);
+  state.progress = null;
+  state.flow = null;
   present('choice', {
     id: 'greet',
-    ask: () => [S('greeting')],
+    screen: 'home',
+    ask: () => [S('homeHeading')],
     options: [
-      { id: 'bill', label: t('taskBill'), words: I18N.taskWords.bill },
-      { id: 'paper', label: t('taskPaper'), words: I18N.taskWords.paper },
+      { id: 'bill', label: t('homeBillTitle'), words: I18N.taskWords.bill },
+      { id: 'paper', label: t('homeFormTitle'), words: I18N.taskWords.paper },
     ],
     helpLine: () => S('taskNotUnderstood'),
     onPick: (id) => (id === 'bill' ? openBill() : askPaper()),
@@ -844,73 +855,64 @@ function greet(before = []) {
   }, { before });
 }
 
-// Words that match neither task: let the AI work out what the person wants.
 async function intentFromAi(text) {
   const spec = state.spec;
-  if (!aiEnabled()) { present('choice', spec, { instead: [S('taskNotUnderstood')] }); return; }
+  if (!aiEnabled()) { present('choice', spec, { before: [E('taskNotUnderstood')] }); return; }
   stopListening();
   const run = ++flowRun;
   state.kind = 'busy';
-  renderDock();
-  const thinking = addThinking();
+  updateMicStatus();
   try {
     const r = await aiIntent(text, SL(), DL());
-    thinking.remove();
     if (run !== flowRun) return;
     if (r.intent === 'bill') openBill();
     else if (r.intent === 'form') askPaper();
-    else present('choice', spec, { instead: [mk(r.reply_spoken, r.reply_display, r.reply_spoken)] });
+    else present('choice', spec, { before: [mk(r.reply_spoken, r.reply_display, r.reply_spoken)] });
   } catch (e) {
-    thinking.remove();
-    if (run === flowRun) present('choice', spec, { instead: [S('taskNotUnderstood')] });
+    if (run === flowRun) present('choice', spec, { before: [E('taskNotUnderstood')] });
   }
+}
+
+function showStatic(screen) {
+  stopListening();
+  stopSpeaking();
+  state.screen = screen;
+  state.kind = 'none';
+  state.spec = { id: screen };
+  state.progress = null;
+  render();
 }
 
 // ---------- Bill: name, consumer number, mobile number ----------
 
-let billEls = null;
-
-function addBillCard() {
-  const card = addCard('bill-card');
-  card.innerHTML = `
-    <div class="paid-banner" role="status" hidden></div>
-    <h2></h2>
-    <dl class="fields">
-      <div class="field" data-field="name"><dt></dt><dd></dd></div>
-      <div class="field" data-field="consumer"><dt></dt><dd class="digits"></dd></div>
-      <div class="field" data-field="mobile"><dt></dt><dd class="digits"></dd></div>
-      <div class="field" data-field="login" hidden><dt></dt>
-        <dd><span class="login-user"></span><span class="pw-row"><span class="pw-label"></span> <span class="password-dots" role="img"></span></span></dd></div>
-      <div class="field" data-field="amount"><dt></dt><dd></dd></div>
-    </dl>`;
-  billEls = card;
-  renderBill();
-}
+const billStep = (n) => { state.flow = 'bill'; state.progress = { kind: 'step', n, m: 7 }; };
 
 function openBill() {
   state.bill = freshBill();
   state.fails = {};
-  addBillCard();
   askName([S('formOpened')]);
 }
 
-function confirmText({ field, spoken, shown, low, before = [], onYes, onNo }) {
-  const q = (lang, v) => (low ? fl('didYouSay', { value: v }, lang) : v + '\n' + tl('isRight', lang));
-  const line = mk(low ? fl('didYouSay', { value: spoken }, SL()) : spoken + '. ' + tl('isRight', SL()), q(DL(), shown), q(SL(), shown));
-  present('confirm', { field, ask: () => [line], onYes, onNo, help: 'helpConfirm' }, { before });
+// The answer card: label and the recognised answer, then "Yes, that's correct" / "No, change it".
+function confirmText({ field, label, spoken, shown, low, before = [], onYes, onNo }) {
+  const q = (lang) => (low ? fl('didYouSay', { value: shown }, lang) : tl('isRight', lang));
+  const line = mk(low ? fl('didYouSay', { value: spoken }, SL()) : spoken + '. ' + tl('isRight', SL()), q(DL()), q(SL()));
+  present('confirm', {
+    field, qLabel: label, answer: { label, value: shown }, yesLabel: 'yesCorrect', noLabel: 'noChange',
+    ask: () => [line], onYes, onNo, help: 'helpConfirm',
+  }, { before });
 }
 
 // Read a number back one digit at a time (aloud), then ask "Is this right?".
-function confirmDigits({ field, digits, low, before = [], onYes, onNo, shown }) {
+function confirmDigits({ field, label, digits, low, before = [], onYes, onNo, shown }) {
   const display = shown || groupDigits(digits);
   const question = (lang) => (low ? fl('didYouSay', { value: display }, lang) : tl('isRight', lang));
-  const head = (lang) => tl('iHeard', lang) + ' ' + display + '\n' + question(lang);
   present('confirm', {
-    field,
+    field, qLabel: label, answer: { label, value: display, digits: true }, yesLabel: 'yesCorrect', noLabel: 'noChange',
     ask: () => [
-      mk(tl('iHeard', SL()), head(DL()), head(SL())),
+      mk(tl('iHeard', SL()), '', ''),
       ...digits.split('').map((d) => mk(I18N.digitWords[SL()][Number(d)], '', '')),
-      mk(question(SL()), '', ''),
+      mk(question(SL()), question(DL()), question(SL())),
     ],
     onYes,
     onNo,
@@ -929,8 +931,10 @@ const nameSpell = () => ({ mode: 'letters', field: 'name', onDone: (v) => accept
 
 function askName(before = []) {
   checkpoint('name', askName);
+  billStep(1);
   present('value', {
     field: 'name',
+    qLabel: I18N.fieldName,
     required: true,
     ask: () => [S('askName'), ...savedHintLine('name')],
     help: 'helpName',
@@ -942,7 +946,7 @@ function askName(before = []) {
         return;
       }
       const name = stripNamePhrases(text);
-      if (!name) { retryValue(S('emptyAnswer')); return; }
+      if (!name) { retryValue(E('emptyAnswer')); return; }
       acceptName(name, toEnglishLetters(name), low);
     },
   }, { before });
@@ -952,7 +956,7 @@ function acceptName(heard, english, low, before = []) {
   state.bill.nameHeard = heard;
   state.bill.name = english;
   confirmText({
-    field: 'name', spoken: heard, shown: english, low, before,
+    field: 'name', label: I18N.fieldName, spoken: heard, shown: english, low, before,
     onYes: () => afterBillField('name'),
     onNo: () => {
       state.bill.name = ''; state.bill.nameHeard = '';
@@ -962,11 +966,12 @@ function acceptName(heard, english, low, before = []) {
   });
 }
 
-function askConsumer(before = []) { checkpoint('consumer', askConsumer); present('value', numberSpec('consumer'), { before }); }
-function askMobile(before = []) { checkpoint('mobile', askMobile); present('value', numberSpec('mobile'), { before }); }
+function askConsumer(before = []) { checkpoint('consumer', askConsumer); billStep(2); present('value', numberSpec('consumer'), { before }); }
+function askMobile(before = []) { checkpoint('mobile', askMobile); billStep(3); present('value', numberSpec('mobile'), { before }); }
 const askBillNumber = (field) => (field === 'consumer' ? askConsumer : askMobile);
+const numberLabelKey = (field) => (field === 'consumer' ? 'fieldConsumer' : 'fieldMobile');
 const numberLabel = (field) => (lang) => {
-  const label = tl(field === 'consumer' ? 'fieldConsumer' : 'fieldMobile', lang);
+  const label = tl(numberLabelKey(field), lang);
   return lang === 'en' ? label.toLowerCase() : label;
 };
 const numberSpell = (field) => ({ mode: 'digits', maxLen: 10, field, onDone: (d) => takeNumber(field, d, false) });
@@ -974,6 +979,7 @@ const numberSpell = (field) => ({ mode: 'digits', maxLen: 10, field, onDone: (d)
 function numberSpec(field) {
   return {
     field,
+    qLabel: I18N[numberLabelKey(field)],
     digits: 10,
     required: true,
     help: 'helpNumber',
@@ -982,10 +988,10 @@ function numberSpec(field) {
     onValue: (text, { low }) => {
       const { digits } = parseSpokenNumber(text);
       if (!digits && isSavedRequest(text, field)) {
-        takeNumber(field, savedValue(field), false, [S('usingSaved', { label: I18N[field === 'consumer' ? 'fieldConsumer' : 'fieldMobile'] })]);
+        takeNumber(field, savedValue(field), false, [S('usingSaved', { label: I18N[numberLabelKey(field)] })]);
         return;
       }
-      if (!digits) { retryValue(S('noDigits')); return; }
+      if (!digits) { retryValue(E('noDigits')); return; }
       takeNumber(field, digits, low);
     },
   };
@@ -994,14 +1000,13 @@ function numberSpec(field) {
 function takeNumber(field, digits, low, before = []) {
   if (digits.length !== 10) {
     if (state.kind === 'spell') state.valueSpec = numberSpec(field);
-    retryValue(S('lengthWrong', { n: digits.length, m: 10, label: numberLabel(field) }));
+    retryValue(E('lengthWrong', { n: digits.length, m: 10, label: numberLabel(field) }));
     return;
   }
-  if (field === 'mobile' && !validateMobile(digits)) { retryValue(S('mobileStart')); return; }
+  if (field === 'mobile' && !validateMobile(digits)) { retryValue(E('mobileStart')); return; }
   state.bill[field] = digits;
-  renderBill();
   confirmDigits({
-    field, digits, low, before,
+    field, label: I18N[numberLabelKey(field)], digits, low, before,
     onYes: () => afterBillField(field),
     onNo: () => {
       if (rejected(field) >= 2) offerSpell(numberSpell(field), () => askWhichPart(field));
@@ -1011,17 +1016,19 @@ function takeNumber(field, digits, low, before = []) {
 }
 
 function askWhichPart(field) {
+  const d = state.bill[field];
   present('choice', {
     field,
+    qLabel: I18N[numberLabelKey(field)],
     ask: () => [S('whichPart')],
     help: 'helpChoice',
     options: [
-      { id: 'first', label: t('partFirst'), words: I18N.partWords.first },
-      { id: 'last', label: t('partLast'), words: I18N.partWords.last },
-      { id: 'all', label: t('partAll'), words: I18N.partWords.all },
+      { id: 'first', label: t('partFirst'), sub: d.slice(0, 5), words: I18N.partWords.first },
+      { id: 'last', label: t('partLast'), sub: d.slice(5), words: I18N.partWords.last },
+      { id: 'all', label: t('partAll'), sub: groupDigits(d), words: I18N.partWords.all },
     ],
     onPick: (id) => {
-      if (id === 'all') { state.bill[field] = ''; renderBill(); askBillNumber(field)([S('okay')]); return; }
+      if (id === 'all') { state.bill[field] = ''; askBillNumber(field)([S('okay')]); return; }
       askPart(field, id);
     },
   });
@@ -1030,43 +1037,49 @@ function askWhichPart(field) {
 function askPart(field, part) {
   const old = state.bill[field];
   const take = (digits, low) => {
-    if (digits.length !== 5) { retryValue(S('lengthWrong', { n: digits.length, m: 5, label: I18N.partLabel })); return; }
+    if (digits.length !== 5) { retryValue(E('lengthWrong', { n: digits.length, m: 5, label: I18N.partLabel })); return; }
     takeNumber(field, part === 'first' ? digits + old.slice(5) : old.slice(0, 5) + digits, low);
   };
   present('value', {
     field,
+    qLabel: I18N[numberLabelKey(field)],
     digits: 5,
     help: 'helpNumber',
     ask: () => [S(part === 'first' ? 'askPartFirst' : 'askPartLast')],
     spell: { mode: 'digits', maxLen: 5, field, onDone: (d) => take(d, false) },
     onValue: (text, { low }) => {
       const { digits } = parseSpokenNumber(text);
-      if (!digits) { retryValue(S('noDigits')); return; }
+      if (!digits) { retryValue(E('noDigits')); return; }
       take(digits, low);
     },
   });
 }
 
-// ---------- Bill: login ----------
+// ---------- 6. Login ----------
 
 const loginLabel = (key, lang = DL()) => (I18N.loginLabels[key] ? I18N.loginLabels[key][lang] : key);
+const LOGIN_ICONS = { home: '🏠', college: '🎓' };
 
 function askLogin(before = []) {
   const logins = getLogins();
   if (!logins.length) { askReview(before); return; }
   checkpoint('login', askLogin);
+  billStep(4);
   const labels = (lang) => logins.map((l) => loginLabel(l.key, lang)).join(', ');
   const spec = {
+    screen: 'login',
     field: 'login',
-    ask: () => [S('askLogin', { labels })],
+    ask: () => [mk(fl('askLogin', { labels }, SL()), tl('chooseLogin', DL()), tl('chooseLogin', SL()))],
     help: 'helpChoice',
-    options: logins.map((l) => ({ id: l.key, label: loginLabel(l.key), words: I18N.loginLabelWords[l.key] || [l.key] }))
-      .concat([{ id: 'none', label: t('noLogin'), words: [] }]),
+    options: logins.map((l) => ({
+      id: l.key, label: loginLabel(l.key), sub: l.username, icon: LOGIN_ICONS[l.key] || '👤',
+      words: I18N.loginLabelWords[l.key] || [l.key],
+    })).concat([{ id: 'none', label: t('noLogin'), icon: '✕', words: [] }]),
     onPick: (id) => (id === 'none' ? skipLogin() : askLoginTap(id)),
     onYesNo: (yn) => {
       if (yn === 'no') skipLogin();
       else if (logins.length === 1) askLoginTap(logins[0].key);
-      else present('choice', { ...spec, ask: () => [S('whichLogin', { labels })] });
+      else present('choice', spec, { before: [S('whichLogin', { labels })] });
     },
     onSkip: () => skipLogin(),
   };
@@ -1079,59 +1092,66 @@ function skipLogin() {
 }
 
 function askLoginTap(key) {
-  const card = addCard('tap-card');
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'fingerprint';
-  btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2a9 9 0 0 0-9 9v2h2v-2a7 7 0 0 1 14 0v3h2v-3a9 9 0 0 0-9-9zm0 4a5 5 0 0 0-5 5v4h2v-4a3 3 0 0 1 6 0v6h2v-6a5 5 0 0 0-5-5zm-1 5v9h2v-9h-2z"/></svg><span></span><small></small>';
-  btn.querySelector('span').textContent = t('confirmButton') + ' — ' + loginLabel(key);
-  btn.querySelector('small').textContent = t('fingerprintNote');
-  card.append(btn);
-  const spec = {
+  const fp = $('btn-fingerprint');
+  fp.dataset.state = 'ready';
+  fp.disabled = false;
+  $('login-filled').hidden = true;
+  present('tap', {
+    screen: 'tap',
     field: 'login',
     loginKey: key,
     ask: () => [S('loginTap', { label: (lang) => loginLabel(key, lang) })],
     help: 'pleaseTapConfirm',
     onTap: () => fillLogin(key),
-  };
-  btn.addEventListener('click', () => {
-    if (state.kind !== 'tap' || state.spec !== spec) return;
-    btn.disabled = true;
-    stopListening();
-    stopSpeaking();
-    addUserMessage('✓ ' + t('confirmButton'));
-    spec.onTap();
   });
-  present('tap', spec);
+}
+
+// The big Confirm button: a pretend fingerprint check, then the login fills.
+function tapFingerprint() {
+  const spec = state.spec;
+  if (state.kind !== 'tap' || !spec || !spec.loginKey) return;
+  stopListening();
+  stopSpeaking();
+  const fp = $('btn-fingerprint');
+  fp.disabled = true;
+  fp.dataset.state = 'scanning';
+  $('fingerprint-label').textContent = t('fingerprintChecking');
+  setTimeout(() => {
+    if (state.spec !== spec) return;
+    const login = getLogins().find((l) => l.key === spec.loginKey);
+    if (!login) { askLogin(); return; }
+    // Only the username and the length are used: storage holds no password, only a hash.
+    state.bill.login = { key: login.key, username: login.username, length: login.secret.length };
+    fp.dataset.state = 'done';
+    $('fingerprint-label').textContent = '✓ ' + t('fingerprintDone');
+    renderTap();
+    flash('success');
+    setTimeout(() => { if (state.spec === spec) spec.onTap(); }, 700);
+  }, CONFIG.fingerprintMs);
 }
 
 function fillLogin(key) {
-  const login = getLogins().find((l) => l.key === key);
-  if (!login) { askLogin(); return; }
-  // Only the username and the length are used; storage holds no password, only a hash.
-  state.bill.login = { key, username: login.username, length: login.secret.length };
-  renderBill();
   askReview([S('loginFilled', { label: (lang) => loginLabel(key, lang) })]);
 }
 
-// ---------- Bill: review, pay, save ----------
+// ---------- 7–9. Review, success, save ----------
 
 function askReview(before = []) {
   checkpoint('review', askReview);
+  billStep(5);
   const b = state.bill;
-  const row = (labelKey, spokenValue, shownValue) => mk(
-    fl('reviewLine', { label: I18N[labelKey], value: spokenValue }, SL()),
-    fl('reviewLine', { label: I18N[labelKey], value: shownValue }, DL()) + '\n',
-    fl('reviewLine', { label: I18N[labelKey], value: shownValue }, SL()) + '\n',
-  );
+  const row = (labelKey, spokenValue) => mk(fl('reviewLine', { label: I18N[labelKey], value: spokenValue }, SL()), '', '');
   present('confirm', {
+    screen: 'review',
     field: 'review',
+    yesLabel: 'yesPayNow',
+    noLabel: 'noGoBack',
     ask: () => [
-      mk(tl('reviewIntro', SL()), tl('reviewIntro', DL()) + '\n', tl('reviewIntro', SL()) + '\n'),
-      row('fieldName', b.nameHeard || b.name, b.name),
-      row('fieldConsumer', digitWordsOf(b.consumer, SL()), groupDigits(b.consumer)),
-      row('fieldMobile', digitWordsOf(b.mobile, SL()), groupDigits(b.mobile)),
-      row('fieldAmount', tl('amountSpoken', SL()), tl('amountShown', DL())),
+      mk(tl('reviewIntro', SL()), '', ''),
+      row('fieldName', b.nameHeard || b.name),
+      row('fieldConsumer', digitWordsOf(b.consumer, SL())),
+      row('fieldMobile', digitWordsOf(b.mobile, SL())),
+      row('fieldAmount', tl('amountSpoken', SL())),
       S('askPay'),
     ],
     help: 'helpConfirm',
@@ -1147,7 +1167,10 @@ function askWhichField() {
     ask: () => [S('whichField')],
     help: 'helpChoice',
     options: ['name', 'consumer', 'mobile'].map((f) => ({
-      id: f, label: t({ name: 'fieldName', consumer: 'fieldConsumer', mobile: 'fieldMobile' }[f]), words: I18N.fieldWords[f],
+      id: f,
+      label: t({ name: 'fieldName', consumer: 'fieldConsumer', mobile: 'fieldMobile' }[f]),
+      sub: f === 'name' ? state.bill.name : groupDigits(state.bill[f]),
+      words: I18N.fieldWords[f],
     })),
     onPick: (id) => {
       state.returnTo = askReview;
@@ -1159,47 +1182,50 @@ function askWhichField() {
 function pay() {
   state.bill.paid = true;
   state.history = [];
-  renderBill();
-  present('info', { ask: () => [S('paid')], then: askSave });
+  billStep(6);
+  present('choice', {
+    id: 'success',
+    screen: 'success',
+    ask: () => [mk(tl('paid', SL()), '', '')],
+    options: [{ id: 'continue', label: t('continueBtn'), words: I18N.continueWords, primary: true }],
+    onPick: () => askSave(),
+  });
 }
+
+const SAVE_FIELDS = ['name', 'consumer', 'mobile'];
 
 function askSave() {
   checkpoint('save', askSave);
+  billStep(7);
   const b = state.bill;
+  const doSave = () => {
+    const details = {};
+    for (const key of SAVE_FIELDS) {
+      const input = document.querySelector('#save-cards input[data-key="' + key + '"]');
+      details[key] = { value: b[key], label: input ? input.value : '' };
+    }
+    saveDetails(details);
+    finish([S('savedDone')]);
+  };
   present('confirm', {
-    ask: () => [S('askSave')],
+    screen: 'save',
+    yesLabel: 'saveDetailsBtn',
+    noLabel: 'notNow',
+    ask: () => [S('saveHeading')],
     help: 'helpConfirm',
-    onYes: () => { saveDetails({ name: b.name, consumer: b.consumer, mobile: b.mobile }); finish([S('savedDone')]); },
+    onYes: doSave,
     onNo: () => finish([S('notSaved')]),
     onSkip: () => finish([S('notSaved')]),
   });
 }
 
 function finish(before = []) {
-  state.history = [];
-  checkpoint('done', () => finish());
-  present('choice', {
-    id: 'done',
-    ask: () => [S('allDone')],
-    help: 'helpChoice',
-    options: [
-      { id: 'paper', label: t('taskPaper'), words: I18N.taskWords.paper },
-      { id: 'bill', label: t('taskBill'), words: I18N.taskWords.bill },
-      { id: 'again', label: t('startAgain'), words: ['start', 'again', 'new', 'शुरू', 'फिर', 'नया', 'మొదలు', 'మళ్ళీ', 'కొత్త'] },
-    ],
-    onPick: (id) => {
-      state.history = [];
-      if (id === 'paper') { checkpoint('task', greet); askPaper(); return; }
-      if (id === 'bill') { checkpoint('task', greet); openBill(); return; }
-      greet();
-    },
-  }, { before });
+  greet([...before, S('allDone')]);
 }
 
-// ---------- Paper forms: getting the photo ----------
+// ---------- 10. Paper forms: getting the photo ----------
 
 let photoUrl = null;
-const photoMessages = [];
 
 function clearPhoto() {
   const p = state.paper;
@@ -1207,56 +1233,40 @@ function clearPhoto() {
     if (p.source && p.source.tagName === 'IMG') p.source.src = '';
     p.source = null;
     p.pdfBase64 = null;
+    p.previewSrc = null;
     if (p.pdfUrl) { URL.revokeObjectURL(p.pdfUrl); p.pdfUrl = null; }
   }
   if (photoUrl) { URL.revokeObjectURL(photoUrl); photoUrl = null; }
   $('file-camera').value = '';
   $('file-upload').value = '';
-  // Remove every copy of the photo from the chat.
-  for (const el of photoMessages.splice(0)) {
-    const img = el.querySelector('img');
-    if (img) { img.src = ''; img.remove(); }
-    el.querySelector('.msg-main').textContent = t('photoDeletedBubble');
-  }
-  document.querySelectorAll('.overlay-wrap').forEach((w) => { w.textContent = t('photoDeletedBubble'); });
-  document.querySelectorAll('.pdf-link').forEach((a) => { a.removeAttribute('href'); a.textContent = t('photoDeletedBubble'); a.classList.add('gone'); });
-}
-
-function addPhotoMessage(src, caption) {
-  const el = addMessage('user', caption || '');
-  const img = document.createElement('img');
-  img.className = 'thumb';
-  img.alt = caption || t('plusLabel');
-  img.addEventListener('load', scrollChat, { once: true });   // it grows the chat after it loads
-  img.src = src;
-  el.prepend(img);
-  photoMessages.push(el);
-  return el;
+  $('detected-preview').textContent = '';
+  const wrap = $('overlay-wrap');
+  wrap.textContent = '';
+  delete wrap.dataset.built;
 }
 
 function newPaper(source, isSample) {
   return {
     source, isSample, isPdf: false, pdfBase64: null, form: null, answers: {}, shown: {}, boxChecked: {},
-    skipped: new Set(), asked: [], index: -1, forWhom: 'me', mock: false, ai: false, chat: [], pdfUrl: null,
+    skipped: new Set(), asked: [], index: -1, forWhom: 'me', mock: false, ai: false, chat: [], pdfUrl: null, previewSrc: null,
   };
 }
 
 function askPaper(before = []) {
   checkpoint('paper', askPaper);
+  state.flow = 'paper';
+  state.progress = null;
   clearPhoto();
   state.paper = null;
   const spec = {
     id: 'paper',
-    ask: () => [S('askPaperChat')],
-    helpLine: () => S('askPaperChat'),
-    options: [
-      { id: 'camera', label: t('menuCamera'), click: () => $('file-camera').click() },
-      { id: 'upload', label: t('menuUpload'), click: () => $('file-upload').click() },
-      { id: 'sample', label: t('useSample'), words: I18N.sampleWords },
-    ],
-    notUnderstood: () => S('pleaseTapPhoto'),
+    screen: 'upload',
+    ask: () => [SAY('askPaper', 'uploadHeading')],
+    helpLine: () => S('askPaper'),
+    options: [{ id: 'sample', label: t('menuSample'), words: I18N.sampleWords, ghost: true }],
+    notUnderstood: () => E('pleaseTapPhoto'),
     onPick: () => useSample(),
-    onYesNo: (yn) => (yn === 'no' ? goBack() : present('choice', spec, { instead: [S('pleaseTapPhoto')] })),
+    onYesNo: (yn) => (yn === 'no' ? goBack() : present('choice', spec, { before: [E('pleaseTapPhoto')] })),
   };
   present('choice', spec, { before });
 }
@@ -1271,18 +1281,16 @@ function fileToBase64(file) {
 }
 
 async function loadFile(file) {
-  closePlusMenu();
   if (!file || !state.lang) return;
   stopListening();
   stopSpeaking();
   clearPhoto();
-  state.history = [{ key: 'task', fn: greet }];
   if (file.type === 'application/pdf') {
-    addUserMessage('📄 ' + file.name);
-    if (!aiEnabled()) { askPaper([S('pdfNeedsKey')]); return; }
+    if (!aiEnabled()) { askPaper([E('pdfNeedsKey')]); return; }
     const p = newPaper(null, false);
     p.isPdf = true;
     p.pdfBase64 = await fileToBase64(file);
+    p.fileName = file.name;
     state.paper = p;
     askConsent();
     return;
@@ -1290,31 +1298,29 @@ async function loadFile(file) {
   photoUrl = URL.createObjectURL(file);
   const img = new Image();
   img.src = photoUrl;
-  try { await img.decode(); } catch (e) { askPaper([S('readFailed')]); return; }
-  addPhotoMessage(photoUrl);
-  usePhoto(img, false);
+  try { await img.decode(); } catch (e) { askPaper([E('readFailed')]); return; }
+  usePhoto(img, false, photoUrl);
 }
 
 function useSample() {
-  closePlusMenu();
   if (!state.lang) return;
-  if (state.kind !== 'choice' || state.spec.id !== 'paper') state.history = [{ key: 'task', fn: greet }];
   clearPhoto();
   const c = drawSampleForm();
-  addPhotoMessage(c.toDataURL('image/jpeg', 0.6), t('useSample'));
-  usePhoto(c, true);
+  usePhoto(c, true, c.toDataURL('image/jpeg', 0.7));
 }
 
-function usePhoto(source, isSample) {
+function usePhoto(source, isSample, previewSrc) {
   state.paper = newPaper(source, isSample);
+  state.paper.previewSrc = previewSrc;
   const q = checkPhotoQuality(source);
   if (!q.ok) {
     present('choice', {
-      ask: () => [S('blurTip')],
+      screen: 'detected',
+      ask: () => [E('blurTip')],
       help: 'helpChoice',
       options: [
-        { id: 'retake', label: t('retake'), words: I18N.retakeWords },
-        { id: 'anyway', label: t('useAnyway'), words: I18N.anywayWords },
+        { id: 'retake', label: t('retake'), icon: '📷', words: I18N.retakeWords },
+        { id: 'anyway', label: t('useAnyway'), icon: '✓', words: I18N.anywayWords },
       ],
       onPick: (id) => (id === 'retake' ? askPaper() : askConsent()),
     });
@@ -1325,6 +1331,7 @@ function usePhoto(source, isSample) {
 
 function askConsent() {
   present('confirm', {
+    screen: 'detected',
     ask: () => [S(aiEnabled() ? 'askConsentAi' : 'askConsentLocal')],
     help: 'helpConfirm',
     onYes: readPaper,
@@ -1336,7 +1343,8 @@ async function readPaper() {
   stopListening();
   const run = ++flowRun;
   state.kind = 'busy';
-  renderDock();
+  state.view = { feedback: [], lines: [S('reading')] };
+  render();
   speak([S('reading')]);
   const p = state.paper;
   let form;
@@ -1345,25 +1353,25 @@ async function readPaper() {
       form = mockReadForm();
     } else if (aiEnabled()) {
       form = await aiReadForm(p.isPdf ? { pdfBase64: p.pdfBase64 } : p.source, SL(), DL());
-      p.pdfBase64 = null;   // no longer needed
+      p.pdfBase64 = null;
     } else {
       // The demo reader does not read the person's photo: delete it now and put the
       // answers on the sample form the boxes belong to.
       form = mockReadForm();
       clearPhoto();
       p.source = drawSampleForm();
+      p.previewSrc = p.source.toDataURL('image/jpeg', 0.7);
       p.mock = true;
     }
   } catch (e) {
     console.warn(e);
-    if (run === flowRun) askPaper([S('readFailed')]);
+    if (run === flowRun) askPaper([E('readFailed')]);
     return;
   }
   if (run !== flowRun) return;
-  if (!form.readable || !form.fields.length) { askPaper([S('blurTip')]); return; }
+  if (!form.readable || !form.fields.length) { askPaper([E('blurTip')]); return; }
   p.form = form;
   p.ai = aiEnabled() && !p.mock;
-  addPaperCard();
   askFormTitle(p.mock ? [S('mockNotice')] : []);
 }
 
@@ -1372,15 +1380,16 @@ const formTitle = (lang = DL()) => inLang(state.paper.form.title_local, lang) ||
 function askFormTitle(before = []) {
   checkpoint('formTitle', askFormTitle);
   present('confirm', {
+    screen: 'detected',
     ask: () => [S('askFormIs', { title: (lang) => formTitle(lang) })],
     help: 'helpConfirm',
     onYes: () => askPurpose(),
     onNo: () => present('value', {
+      screen: 'stage',
       field: 'title',
       ask: () => [S('askFormName')],
       onValue: (text) => {
         state.paper.form.title_local = { [SL()]: text, [DL()]: text, en: text };
-        renderPaperForm();
         askPurpose([S('okay')]);
       },
       onSkip: () => askPurpose(),
@@ -1394,8 +1403,8 @@ function askPurpose(before = []) {
     ask: () => [S('askPurpose')],
     help: 'helpChoice',
     options: [
-      { id: 'me', label: t('forMe'), words: I18N.purposeWords.me },
-      { id: 'other', label: t('forOther'), words: I18N.purposeWords.other },
+      { id: 'me', label: t('forMe'), icon: '🙋', words: I18N.purposeWords.me },
+      { id: 'other', label: t('forOther'), icon: '👥', words: I18N.purposeWords.other },
     ],
     onPick: (id) => {
       state.paper.forWhom = id;
@@ -1405,7 +1414,7 @@ function askPurpose(before = []) {
   }, { before });
 }
 
-// ---------- Paper forms: the AI asks the questions ----------
+// ---------- 11. Paper forms: the AI asks the questions ----------
 
 const fieldById = (id) => state.paper && state.paper.form.fields.find((f) => f.id === id);
 const fieldIndex = (f) => state.paper.form.fields.indexOf(f);
@@ -1416,7 +1425,13 @@ function markAsked(id) {
   if (!p.asked.includes(id)) p.asked.push(id);
 }
 
-// What the AI sees of the answers: sensitive numbers never leave the phone.
+// "Question 3 of 8": counts the boxes the person answers (not signature or photo).
+function questionProgress(f) {
+  const fillable = state.paper.form.fields.filter((x) => !isBlankType(x));
+  const n = fillable.indexOf(f) + 1;
+  state.progress = n > 0 ? { kind: 'question', n, m: fillable.length } : null;
+}
+
 function answersForAi() {
   const p = state.paper;
   const out = {};
@@ -1429,7 +1444,6 @@ function answersForAi() {
   return out;
 }
 
-// Check a value the AI wants to fill. Returns { ok, value, shown } or { ok: false, reason }.
 function checkValue(f, raw) {
   const v = String(raw == null ? '' : raw).trim();
   if (!v) return { ok: false, reason: 'it is empty' };
@@ -1459,17 +1473,14 @@ function checkValue(f, raw) {
   return { ok: true, value: v, shown: v };
 }
 
-// One turn of the form-filling conversation.
-async function aiFormStep(userText, { confidence = null, bubble = null, notes = [], retried = false } = {}) {
+async function aiFormStep(userText, { confidence = null, notes = [], retried = false } = {}) {
   const p = state.paper;
   if (!p || !p.form) return;
   stopListening();
   stopSpeaking();
   const run = ++flowRun;
   state.kind = 'busy';
-  state.spec = { id: 'ai-busy' };
-  renderDock();
-  const thinking = addThinking();
+  render();
   const payload = {
     spoken: SL(),
     display: DL(),
@@ -1492,16 +1503,14 @@ async function aiFormStep(userText, { confidence = null, bubble = null, notes = 
     r = await aiFormTurn(payload);
   } catch (e) {
     console.warn(e);
-    thinking.remove();
     if (run !== flowRun) return;
     p.ai = false;
     const i = p.form.fields.findIndex((f) => !isBlankType(f) && !p.answers[f.id] && !p.skipped.has(f.id));
-    askField(i < 0 ? p.form.fields.length : i, [S('aiError')]);
+    askField(i < 0 ? p.form.fields.length : i, [E('aiError')]);
     return;
   }
-  thinking.remove();
   if (run !== flowRun) return;
-  if (bubble && r.user_message_display) setUserTranslation(bubble, r.user_message_display);
+  if (userText && r.user_message_display && state.transcript) setTranscriptTranslation(r.user_message_display);
   if (userText) p.chat.push({ from: 'person', text: userText });
 
   const appNotes = [];
@@ -1518,19 +1527,23 @@ async function aiFormStep(userText, { confidence = null, bubble = null, notes = 
     const f = fieldById(id);
     if (f && !isBlankType(f)) { p.answers[id] = ''; p.shown[id] = ''; p.skipped.add(id); markAsked(id); }
   }
-  renderPaperForm();
   if (appNotes.length && !retried) { aiFormStep('', { notes: appNotes, retried: true }); return; }
   p.chat.push({ from: 'assistant', text: r.reply_spoken });
 
   const reply = mk(r.reply_spoken, r.reply_display, r.reply_spoken);
   const awaiting = fieldById(r.awaiting_field_id);
-  if (awaiting) markAsked(awaiting.id);
+  if (awaiting) { markAsked(awaiting.id); questionProgress(awaiting); }
   if (r.done) { present('info', { ask: () => [reply], then: showOverlay }); return; }
   if (awaiting && isSensitive(awaiting)) { askFieldValue(fieldIndex(awaiting), [], { instead: [reply] }); return; }
-  present('ai', { id: 'ai', field: awaiting ? awaiting.id : null, ask: () => [reply], quickReplies: r.quick_replies || [] });
+  present('ai', {
+    id: 'ai',
+    field: awaiting ? awaiting.id : null,
+    qLabel: awaiting ? fieldLabel(awaiting) : null,
+    ask: () => [reply],
+    quickReplies: r.quick_replies || [],
+  });
 }
 
-// After a box the app handled itself (a sensitive number, a skip, a blank box).
 function afterPaperField(i, before = []) {
   const p = state.paper;
   const f = p.form.fields[i];
@@ -1543,7 +1556,7 @@ function afterPaperField(i, before = []) {
   askField(i + 1, before);
 }
 
-// ---------- Paper forms: the app asks the questions (no AI) ----------
+// ---------- 11. Paper forms: the app asks the questions (no AI) ----------
 
 const fieldLabel = (f) => (lang) => inLang(f.label_local, lang) || f.label;
 const optionLabels = (f, lang) => (f.options_local ? inLang(f.options_local, lang) : f.options) || f.options;
@@ -1558,8 +1571,10 @@ function askField(i, before = []) {
 
   if (isBlankType(f)) {
     p.answers[f.id] = '';
+    state.progress = null;
     present('info', {
       field: f.id,
+      qLabel: fieldLabel(f),
       ask: () => [...before, S(f.type === 'signature' ? 'signatureBlank' : 'photoBlank')],
       then: () => askField(i + 1),
     });
@@ -1568,10 +1583,12 @@ function askField(i, before = []) {
 
   checkpoint('field:' + f.id, () => askField(i));
   markAsked(f.id);
+  questionProgress(f);
 
   if (f.confidence < CONFIG.minConfidence && !p.boxChecked[f.id]) {
     present('confirm', {
       field: f.id,
+      qLabel: fieldLabel(f),
       ask: () => [S('askBoxIs', { label: fieldLabel(f) })],
       help: 'helpConfirm',
       onYes: () => { p.boxChecked[f.id] = true; askFieldValue(i); },
@@ -1589,18 +1606,19 @@ function skipField(i) {
   p.answers[f.id] = '';
   p.shown[f.id] = '';
   p.skipped.add(f.id);
-  renderPaperForm();
   afterPaperField(i, [S(f.required ? 'requiredSkipped' : 'fieldSkipped')]);
 }
 
 function askFieldValue(i, before = [], { instead = null } = {}) {
   const p = state.paper;
   const f = p.form.fields[i];
+  questionProgress(f);
   const label = fieldLabel(f);
   const help = (lang) => inLang(f.help_local, lang) || '';
   const lines = (key, vars) => () => [...(help(SL()) ? [mk(help(SL()), help(DL()), help(SL()))] : []), S(key, vars)];
   const common = {
     field: f.id,
+    qLabel: label,
     sensitive: isSensitive(f),
     onSkip: () => skipField(i),
     onBack: p.ai ? () => aiFormStep('go back') : undefined,
@@ -1618,7 +1636,7 @@ function askFieldValue(i, before = [], { instead = null } = {}) {
         label: lbl,
         words: [...((f.option_words && f.option_words[k]) || []), lbl, f.options[k], ...(optionLabels(f, SL()) ? [optionLabels(f, SL())[k]] : [])].filter(Boolean),
       })),
-      onPick: (k) => { p.answers[f.id] = f.options[Number(k)]; p.shown[f.id] = labelsShown[Number(k)]; renderPaperForm(); afterPaperField(i); },
+      onPick: (k) => { p.answers[f.id] = f.options[Number(k)]; p.shown[f.id] = labelsShown[Number(k)]; flash('success'); afterPaperField(i); },
     }, opts);
     return;
   }
@@ -1627,8 +1645,8 @@ function askFieldValue(i, before = [], { instead = null } = {}) {
     present('confirm', {
       ...common,
       ask: lines('askFieldCheck', { label }),
-      onYes: () => { p.answers[f.id] = '✓'; p.shown[f.id] = t('yes'); renderPaperForm(); afterPaperField(i); },
-      onNo: () => { p.answers[f.id] = ''; p.shown[f.id] = t('no'); renderPaperForm(); afterPaperField(i); },
+      onYes: () => { p.answers[f.id] = '✓'; p.shown[f.id] = t('yes'); afterPaperField(i); },
+      onNo: () => { p.answers[f.id] = ''; p.shown[f.id] = t('no'); afterPaperField(i); },
     }, opts);
     return;
   }
@@ -1655,20 +1673,20 @@ function takeFieldValue(i, raw, low) {
     if (state.kind === 'spell') { askFieldValue(i, [line]); return; }
     retryValue(line);
   };
-  const lengthLine = (n, m) => S('lengthWrong', { n, m, label: (lang) => (lang === 'en' ? label(lang).toLowerCase() : label(lang)) });
+  const lengthLine = (n, m) => E('lengthWrong', { n, m, label: (lang) => (lang === 'en' ? label(lang).toLowerCase() : label(lang)) });
   let value;
   let spoken;
   let digitsReadBack = false;
 
   if (f.type in DIGIT_TYPES) {
     const d = parseSpokenNumber(raw).digits;
-    if (!d) { retry(S('noDigits')); return; }
+    if (!d) { retry(E('noDigits')); return; }
     if (f.type === 'phone') {
       if (d.length !== 10) { retry(lengthLine(d.length, 10)); return; }
-      if (!validateMobile(d)) { retry(S('mobileStart')); return; }
+      if (!validateMobile(d)) { retry(E('mobileStart')); return; }
     } else if (f.type === 'aadhaar') {
       if (d.length !== 12) { retry(lengthLine(d.length, 12)); return; }
-      if (!validateAadhaar(d)) { retry(S('aadhaarInvalid')); return; }
+      if (!validateAadhaar(d)) { retry(E('aadhaarInvalid')); return; }
     } else if (f.type === 'account' && (d.length < 9 || d.length > 18)) {
       retry(lengthLine(d.length, '9–18'));
       return;
@@ -1677,38 +1695,37 @@ function takeFieldValue(i, raw, low) {
     digitsReadBack = true;
   } else if (f.type === 'date') {
     value = parseSpokenDate(raw);
-    if (!value) { retry(S('dateInvalid')); return; }
+    if (!value) { retry(E('dateInvalid')); return; }
     spoken = value;
   } else if (f.type === 'pan') {
     value = parseLettersAndDigits(raw);
     if (!validatePan(value)) {
       if (state.kind !== 'spell' && rejected(f.id) >= 2) { offerSpell(state.valueSpec.spell, () => askFieldValue(i)); return; }
-      retry(S('panInvalid'));
+      retry(E('panInvalid'));
       return;
     }
     spoken = value.split('').join(' ');
   } else {
     const text = String(raw || '').trim();
-    if (!text) { retry(S('emptyAnswer')); return; }
+    if (!text) { retry(E('emptyAnswer')); return; }
     value = toEnglishLetters(text);
     spoken = text;
   }
 
-  const sensitive = isSensitive(f);
-  // On screen, Aadhaar, PAN and account numbers are masked even while checking them;
-  // they are read aloud in full so the person can check by ear.
-  const shownNow = sensitive ? maskValue(value, f.type) : digitsReadBack ? groupDigits(value) : value;
-  const onYes = () => { p.answers[f.id] = value; p.shown[f.id] = shownNow; p.skipped.delete(f.id); renderPaperForm(); afterPaperField(i); };
+  // On screen, Aadhaar, PAN and account numbers stay masked even while checking them;
+  // they are read aloud in full (when the voice is on) so the person can check by ear.
+  const shownNow = isSensitive(f) ? maskValue(value, f.type) : digitsReadBack ? groupDigits(value) : value;
+  const onYes = () => { p.answers[f.id] = value; p.shown[f.id] = shownNow; p.skipped.delete(f.id); afterPaperField(i); };
   const onNo = () => {
-    const spell = { mode: digitsReadBack || f.type === 'date' ? 'digits' : f.type === 'pan' ? 'mixed' : 'letters', field: f.id, onDone: (v) => takeFieldValue(i, v, false) };
+    const spell = { mode: digitsReadBack || f.type === 'date' ? 'digits' : f.type === 'pan' ? 'mixed' : 'letters', field: f.id, sensitive: isSensitive(f), onDone: (v) => takeFieldValue(i, v, false) };
     if (rejected(f.id) >= 2) offerSpell(spell, () => askFieldValue(i, [S('okay')]));
     else askFieldValue(i, [S('okay')]);
   };
-  if (digitsReadBack) confirmDigits({ field: f.id, digits: value, low, onYes, onNo, shown: shownNow });
-  else confirmText({ field: f.id, spoken, shown: shownNow, low, onYes, onNo });
+  if (digitsReadBack) confirmDigits({ field: f.id, label, digits: value, low, onYes, onNo, shown: shownNow });
+  else confirmText({ field: f.id, label, spoken, shown: shownNow, low, onYes, onNo });
 }
 
-// ---------- Paper forms: the filled form ----------
+// ---------- 12. The completed form ----------
 
 function displayAnswer(f) {
   const p = state.paper;
@@ -1717,79 +1734,68 @@ function displayAnswer(f) {
   return p.shown[f.id] || p.answers[f.id];
 }
 
-function addOverlayCard() {
+function buildPdfCanvas() {
   const p = state.paper;
-  const card = addCard('overlay-card');
-  const wrap = document.createElement('div');
-  wrap.className = 'overlay-wrap';
-  const c = document.createElement('canvas');
-  c.width = p.source.naturalWidth || p.source.width;
-  c.height = p.source.naturalHeight || p.source.height;
-  c.getContext('2d').drawImage(p.source, 0, 0, c.width, c.height);
-  c.setAttribute('role', 'img');
-  c.setAttribute('aria-label', formTitle());
-  wrap.append(c);
-  for (const f of p.form.fields) {
-    if (!f.box) continue;
-    const tag = document.createElement('span');
-    tag.className = 'overlay-answer' + (isBlankType(f) ? ' blank' : '');
-    tag.dataset.field = f.id;
-    tag.style.left = f.box.x * 100 + '%';
-    tag.style.top = f.box.y * 100 + '%';
-    tag.style.width = f.box.w * 100 + '%';
-    tag.style.height = f.box.h * 100 + '%';
-    tag.textContent = isBlankType(f) ? '' : displayAnswer(f);
-    tag.setAttribute('aria-label', fieldLabel(f)(DL()) + ': ' + (tag.textContent || t('blank')));
-    wrap.append(tag);
-  }
-  card.append(wrap);
-  return card;
-}
-
-function showOverlay(before = []) {
-  const p = state.paper;
-  checkpoint('overlay', showOverlay);
-  if (!p.isPdf && p.source) addOverlayCard();
-  present('confirm', {
-    id: 'overlay',
-    ask: () => [S(p.isPdf ? 'pdfAnswersIntro' : 'overlayIntro')],
-    help: 'helpConfirm',
-    onYes: makePdf,
-    onNo: askFinishPaper,
-  }, { before });
-}
-
-function makePdf() {
-  const p = state.paper;
-  const canvas = p.isPdf
+  return p.isPdf || !p.source
     ? composeAnswerSheet(
       fl('answerSheetTitle', { title: (lang) => formTitle(lang) }, DL()),
       p.form.fields.map((f) => ({ label: f.label, value: isBlankType(f) ? '' : p.answers[f.id] || '' })),
       tl('answerSheetNote', DL()),
     )
     : composeFilledForm(p.source, p.form.fields, p.answers, tl('pdfFooter', DL()));
-  const blob = canvasToPdfBlob(canvas);
-  if (p.pdfUrl) URL.revokeObjectURL(p.pdfUrl);
-  p.pdfUrl = URL.createObjectURL(blob);
-  p.pdfSize = blob.size;
-  const card = addCard('pdf-card');
-  const link = document.createElement('a');
-  link.className = 'pdf-link';
-  link.href = p.pdfUrl;
-  link.download = 'vaaniform-filled-form.pdf';
-  link.textContent = '⬇ ' + t('downloadPdf');
-  card.append(link);
-  askFinishPaper([S('pdfReady')]);
 }
 
-function askFinishPaper(before = []) {
+function ensurePdf() {
+  const p = state.paper;
+  if (p.pdfUrl) return p.pdfUrl;
+  const blob = canvasToPdfBlob(buildPdfCanvas());
+  p.pdfUrl = URL.createObjectURL(blob);
+  p.pdfSize = blob.size;
+  return p.pdfUrl;
+}
+
+function downloadPdf() {
+  const a = document.createElement('a');
+  a.href = ensurePdf();
+  a.download = 'vaaniform-filled-form.pdf';
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+function previewPdf() {
+  window.open(ensurePdf(), '_blank', 'noopener');
+}
+
+// Print the filled form as an image page (works without a PDF viewer).
+function printForm() {
+  const url = buildPdfCanvas().toDataURL('image/jpeg', 0.92);
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'position:fixed;width:0;height:0;border:0;';
+  frame.srcdoc = '<!doctype html><title>VaaniForm</title><style>@page{margin:10mm}body{margin:0}img{width:100%}</style><img src="' + url + '">';
+  frame.onload = () => {
+    try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch (e) { previewPdf(); }
+    setTimeout(() => frame.remove(), 60000);
+  };
+  document.body.append(frame);
+}
+
+function showOverlay(before = []) {
+  checkpoint('overlay', showOverlay);
+  state.progress = null;
   present('choice', {
-    id: 'finishPaper',
-    ask: () => [S('askFinish')],
+    id: 'complete',
+    screen: 'complete',
+    ask: () => [mk(tl('completeAsk', SL()), '', '')],
     help: 'helpChoice',
-    options: [{ id: 'finish', label: t('finishPaper'), words: DONE_WORDS }],
-    onPick: finishPaper,
-    onYesNo: (yn) => (yn === 'yes' ? finishPaper() : present('choice', state.spec)),
+    options: [
+      { id: 'preview', label: t('previewPdf'), icon: '👁', words: I18N.previewWords, action: previewPdf },
+      { id: 'download', label: t('downloadPdf'), icon: '⬇', words: I18N.downloadWords, action: downloadPdf },
+      { id: 'print', label: t('printForm'), icon: '🖨', words: I18N.printWords, action: printForm },
+      { id: 'finish', label: t('finishPaper'), icon: '✓', words: DONE_WORDS, primary: true },
+    ],
+    onPick: () => finishPaper(),
+    onYesNo: (yn) => (yn === 'yes' ? finishPaper() : listenNow()),
   }, { before });
 }
 
@@ -1799,32 +1805,58 @@ function finishPaper() {
   finish([S('photoDeleted')]);
 }
 
-// ---------- Screen ----------
+// ---------- Rendering ----------
+
+const SCREENS = ['welcome', 'language', 'home', 'stage', 'login', 'tap', 'review', 'success', 'save', 'upload', 'detected', 'complete', 'saved', 'help'];
+const NO_DOCK = new Set(['welcome', 'saved', 'help']);
+const NO_COMMANDS = new Set(['welcome', 'language', 'home', 'saved', 'help', 'success', 'complete']);
 
 function render() {
+  const s = state.screen;
+  for (const name of SCREENS) {
+    const el = $('s-' + name);
+    const show = name === s;
+    if (show && el.hidden) { el.hidden = false; $('screens').scrollTop = 0; } else if (!show) el.hidden = true;
+  }
+  updateStaticLabels();
+  renderProgress();
+  renderQuestion();
+  renderAnswers();
+  renderStage();
+  renderTranscript();
+  const extra = {
+    tap: renderTap, review: renderReview, save: renderSave, detected: renderDetected,
+    complete: renderComplete, saved: renderSaved, help: renderHelp, language: renderLanguage,
+  }[s];
+  if (extra) extra();
   renderDock();
-  renderCards();
-}
-
-function renderCards() {
-  renderBill();
-  renderPaperForm();
 }
 
 function updateStaticLabels() {
   const lg = state.lang ? DL() : 'en';
+  document.querySelectorAll('[data-t]').forEach((el) => {
+    const v = I18N[el.dataset.t];
+    if (v && typeof v[lg] === 'string') { el.textContent = v[lg]; el.lang = lg; }
+  });
   const L = (key) => tl(key, lg);
-  $('lbl-speak').textContent = L('speakLabel');
-  $('lbl-show').textContent = L('showLabel');
-  $('btn-settings').setAttribute('aria-label', L('settings'));
-  $('plus').setAttribute('aria-label', L('plusLabel'));
-  $('menu-camera').textContent = '📷 ' + L('menuCamera');
-  $('menu-upload').textContent = '📁 ' + L('menuUpload');
-  $('menu-sample').textContent = '📝 ' + L('menuSample');
-  $('menu-bill').textContent = '⚡ ' + L('menuBill');
-  inputEl.placeholder = L('typeOrSpeak');
-  inputEl.setAttribute('aria-label', L('typeOrSpeak'));
+  const sound = $('btn-sound');
+  sound.querySelector('.pill-icon').textContent = voicePrefs.on ? '🔊' : '🔇';
+  sound.querySelector('.pill-text').textContent = L(voicePrefs.on ? 'voiceBtnOn' : 'voiceBtnOff');
+  sound.setAttribute('aria-pressed', String(voicePrefs.on));
+  sound.title = L(voicePrefs.on ? 'voiceOn' : 'voiceOff');
+  $('btn-settings').querySelector('.pill-text').textContent = L('settings');
   $('settings-title').textContent = L('settings');
+  $('voice-heading').textContent = L('voiceHeading');
+  $('voice-on-label').textContent = L('voiceReadAloud');
+  $('voice-select-label').textContent = L('voiceChoice');
+  $('voice-rate-label').textContent = L('voiceSpeed');
+  $('voice-pitch-label').textContent = L('voicePitch');
+  $('voice-volume-label').textContent = L('voiceVolume');
+  $('voice-test').textContent = '▶ ' + L('voiceTest');
+  $('lang-heading').textContent = L('langHeading');
+  $('lbl-speak').textContent = L('speakLabel');
+  $('lbl-show').textContent = L('showTextIn');
+  $('ai-heading').textContent = L('aiHeading');
   $('api-key-label').textContent = L('aiKeyLabel');
   $('api-key-save').textContent = L('aiKeySave');
   $('api-key-clear').textContent = L('aiKeyClear');
@@ -1833,192 +1865,418 @@ function updateStaticLabels() {
   $('keypad').setAttribute('aria-label', L('keypadLabel'));
   $('key-del').setAttribute('aria-label', L('btnDelete'));
   $('key-done').setAttribute('aria-label', L('btnDone'));
+  inputEl.placeholder = L('typeHere');
+  inputEl.setAttribute('aria-label', L('typeHere'));
   if (state.lang) $('sel-speak').value = state.lang;
-  if (state.displayLang) $('sel-show').value = state.displayLang;
-  updateMicIcon();
+  $('sel-show').value = DL();
+  document.querySelectorAll('.hear-text').forEach((el) => { el.textContent = L('hearLanguage'); });
 }
 
-function chip(label, onClick, cls = '') {
+function renderProgress() {
+  const pr = state.progress;
+  const show = Boolean(pr && state.lang && !['home', 'welcome', 'language', 'saved', 'help'].includes(state.screen));
+  $('progress').hidden = !show;
+  if (!show) return;
+  const label = fl(pr.kind === 'question' ? 'questionOf' : 'stepOf', { n: pr.n, m: pr.m }, DL());
+  const pct = Math.round((pr.n / pr.m) * 100);
+  $('progress-label').textContent = label;
+  $('progress-fill').style.width = pct + '%';
+  const bar = document.querySelector('.progress-bar');
+  bar.setAttribute('aria-valuenow', String(pct));
+  bar.setAttribute('aria-valuetext', label);
+}
+
+// The assistant's question in the visible screen: label, feedback, question, small original, Listen.
+function renderQuestion() {
+  const box = document.querySelector('#s-' + state.screen + ' [data-question]');
+  if (!box) return;
+  box.textContent = '';
+  const spec = state.spec || {};
+  const add = (tag, cls, text, lang) => {
+    const el = document.createElement(tag);
+    el.className = cls;
+    el.textContent = text;
+    if (lang) el.lang = lang;
+    box.append(el);
+    return el;
+  };
+  if (spec.qLabel && state.screen === 'stage') add('p', 'q-label', inLang(spec.qLabel, DL()), DL());
+  for (const l of state.view.feedback || []) {
+    if (!l.show) continue;
+    add('p', 'q-feedback' + (l.tone === 'error' ? ' error' : ''), l.show, DL());
+  }
+  const lines = state.view.lines || [];
+  const main = lines.map((l) => l.show).filter(Boolean).join(' ');
+  const orig = lines.map((l) => l.orig).filter(Boolean).join(' ');
+  if (main) add('h1', 'q-main', main, DL());
+  if (main && twoLanguages() && orig && orig !== main) add('p', 'q-orig', orig, SL());
+  if (main && state.kind !== 'busy') {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'q-listen';
+    b.innerHTML = '<span aria-hidden="true">🔊</span> ';
+    b.append(document.createTextNode(t('listenAgain')));
+    b.addEventListener('click', async () => {
+      stopListening();
+      const run = flowRun;
+      const o = await speak([...(state.view.feedback || []), ...(state.view.lines || [])], { force: true });
+      if (o === 'ok' && run === flowRun) listenNow();
+    });
+    box.append(b);
+  }
+}
+
+function button(label, cls, onClick, { icon, sub } = {}) {
   const b = document.createElement('button');
   b.type = 'button';
-  b.className = 'chip ' + cls;
-  b.textContent = label;
+  b.className = cls;
   b.lang = state.lang ? DL() : 'en';
+  if (icon) {
+    const i = document.createElement('span');
+    i.className = 'option-icon';
+    i.setAttribute('aria-hidden', 'true');
+    i.textContent = icon;
+    b.append(i);
+  }
+  const text = document.createElement('span');
+  text.textContent = label;
+  if (sub) {
+    const s = document.createElement('small');
+    s.textContent = sub;
+    text.append(s);
+  }
+  b.append(text);
   b.addEventListener('click', onClick);
   return b;
 }
 
-function renderChips() {
-  const box = $('chips');
-  box.textContent = '';
-  const spec = state.spec;
+// Answer buttons for the current step, in the visible screen.
+function renderAnswers() {
+  document.querySelectorAll('[data-answers]').forEach((el) => { el.textContent = ''; el.classList.remove('two'); });
+  const box = document.querySelector('#s-' + state.screen + ' [data-answers]');
+  const spec = state.spec || {};
   const kind = state.kind;
-  // A tap answers the current question, and shows up in the chat like a spoken answer.
   const act = (label, fn) => () => {
     if (state.spec !== spec) return;
     stopListening();
     stopSpeaking();
-    addUserMessage(label);
+    if (label) setTranscript(label);
     fn();
   };
-  if (kind === 'language') {
-    for (const lang of I18N.order) {
-      const b = chip(I18N.nativeName[lang], act(I18N.nativeName[lang], () => chooseLanguage(lang)));
-      b.lang = lang;
-      b.dataset.lang = lang;
-      box.append(b);
-    }
-  } else if (kind === 'confirm') {
+  if (!box) return;
+  if (kind === 'confirm') {
+    const yes = t(spec.yesLabel || 'yes');
+    const no = t(spec.noLabel || 'no');
     box.append(
-      chip(t('yes'), act(t('yes'), () => answerConfirm('yes', spec)), 'yes'),
-      chip(t('no'), act(t('no'), () => answerConfirm('no', spec)), 'no'),
+      button(yes, 'btn ' + (spec.answer ? 'btn-success' : 'btn-primary') + ' btn-block', act(yes, () => answerConfirm('yes', spec))),
+      button(no, 'btn btn-secondary btn-block', act(no, () => answerConfirm('no', spec))),
     );
-  } else if (kind === 'choice') {
+    box.firstChild.dataset.answer = 'yes';
+    box.lastChild.dataset.answer = 'no';
+    if (!spec.answer && (yes.length + no.length < 14 || ['review', 'save'].includes(state.screen))) box.classList.add('two');
+  } else if (kind === 'choice' && state.screen !== 'home') {
     for (const o of spec.options) {
-      const b = o.click ? chip(o.label, o.click) : chip(o.label, act(o.label, () => spec.onPick(o.id)));
+      let b;
+      if (o.action) b = button(o.label, 'btn btn-secondary btn-block', () => o.action(), {});
+      else if (o.primary) b = button(o.label, 'btn btn-primary btn-block', act(o.label, () => spec.onPick(o.id)));
+      else if (o.ghost) b = button(o.label, 'btn btn-ghost btn-block', act(o.label, () => spec.onPick(o.id)));
+      else b = button(o.label, 'option-btn', act(o.label, () => spec.onPick(o.id)), { icon: o.icon, sub: o.sub });
       b.dataset.option = o.id;
       box.append(b);
     }
   } else if (kind === 'spell') {
+    box.classList.add('two');
     box.append(
-      chip(t('btnDelete'), () => { stopListening(); stopSpeaking(); state.spellBuffer = state.spellBuffer.slice(0, -1); renderDock(); echoSpell(S('spellDeleted')); }),
-      chip(t('btnDone'), () => { stopListening(); stopSpeaking(); finishSpell(); }, 'yes'),
+      button(t('btnDelete'), 'btn btn-secondary', () => { stopListening(); stopSpeaking(); state.spellBuffer = state.spellBuffer.slice(0, -1); echoSpell(S('spellDeleted')); }),
+      button(t('btnDone'), 'btn btn-primary', () => { stopListening(); stopSpeaking(); finishSpell(); }),
     );
   } else if (kind === 'ai') {
     for (const q of spec.quickReplies || []) {
-      box.append(chip(q.display, () => {
+      box.append(button(q.display, 'option-btn', () => {
         if (state.spec !== spec) return;
-        const el = addMessage('user', q.display, DL(), twoLanguages() && q.spoken !== q.display ? '🎤 ' + q.spoken : '', SL());
-        aiFormStep(q.spoken, { bubble: el });
+        state.transcript = { main: q.display, orig: twoLanguages() && q.spoken !== q.display ? '🎤 ' + q.spoken : '' };
+        aiFormStep(q.spoken);
       }));
     }
   }
-  box.hidden = !box.children.length;
 }
 
-function renderDock() {
+function renderStage() {
+  if (state.screen !== 'stage') return;
   const spec = state.spec || {};
   const kind = state.kind;
-  updateStaticLabels();
-  renderChips();
+  const ans = spec.answer;
+  $('answer-card').hidden = !(kind === 'confirm' && ans);
+  if (kind === 'confirm' && ans) {
+    $('answer-label').textContent = inLang(ans.label, DL()) || '';
+    const v = $('answer-value');
+    v.textContent = ans.value;
+    v.classList.toggle('digits', Boolean(ans.digits));
+  }
+  $('transcript').hidden = kind === 'confirm' && Boolean(ans);
 
+  const typing = kind === 'value' || kind === 'spell' || kind === 'ai';
   const digitsStep = (kind === 'value' && Boolean(spec.digits || spec.keypad)) || (kind === 'spell' && spec.mode === 'digits');
-  const showKeypad = digitsStep && (state.fallbackShown || !state.micAvailable);
-  $('fallback-keypad').hidden = !showKeypad;
+  const open = typing && (state.typeOpen || state.fallbackShown || !state.micAvailable);
+  $('type-area').hidden = !open;
+  $('fallback-keypad').hidden = !(open && digitsStep);
+  $('type-form').hidden = !open || digitsStep;
   $('keypad-display').textContent = state.typed ? groupDigits(state.typed) : '—';
   inputEl.inputMode = digitsStep ? 'numeric' : 'text';
-
-  const nav = $('commands');
-  const showCommands = Boolean(state.lang) && ['value', 'choice', 'confirm', 'spell', 'tap', 'ai'].includes(kind);
-  nav.hidden = !showCommands;
-  if (showCommands) {
-    const labels = { repeat: 'btnRepeat', back: 'btnBack', skip: 'btnSkip', spell: 'btnSpell', help: 'btnHelp' };
-    nav.querySelectorAll('button').forEach((b) => {
-      const cmd = b.dataset.cmd;
-      b.textContent = t(labels[cmd]);
-      b.lang = DL();
-      b.hidden = (cmd === 'spell' && !spec.spell) || (cmd === 'skip' && !spec.onSkip && kind !== 'ai');
-    });
-  }
-
+  $('btn-type').hidden = !typing || open;
+  const skip = $('btn-skip');
+  skip.hidden = !spec.onSkip || kind === 'tap';
+  skip.textContent = t('btnSkip');
+  const spell = $('btn-spell');
+  spell.hidden = !spec.spell;
+  spell.textContent = t('btnSpell');
   const buf = $('spell-buffer');
   buf.hidden = kind !== 'spell';
   buf.textContent = spellShown() || '…';
+}
+
+function renderTranscript() {
+  if (state.screen !== 'stage') return;
+  const tr = state.transcript;
+  const card = $('transcript');
+  const main = $('transcript-main');
+  const orig = $('transcript-orig');
+  card.classList.toggle('has-text', Boolean(tr));
+  card.classList.toggle('live', Boolean(tr && tr.live));
+  if (!tr) {
+    main.textContent = t('transcriptEmpty');
+    main.classList.add('placeholder');
+    orig.hidden = true;
+    return;
+  }
+  main.classList.remove('placeholder');
+  main.textContent = tr.main + (tr.translating ? ' …' : '');
+  main.lang = tr.orig ? DL() : SL();
+  orig.hidden = !tr.orig;
+  orig.textContent = tr.orig || '';
+  orig.lang = SL();
+}
+
+function renderDock() {
+  const s = state.screen;
+  $('dock').hidden = NO_DOCK.has(s);
+  const cmds = $('commands');
+  cmds.hidden = NO_COMMANDS.has(s) || !state.lang;
+  if (!cmds.hidden) {
+    const labels = { repeat: 'btnRepeat', back: 'btnBack', help: 'btnHelp' };
+    cmds.querySelectorAll('button').forEach((b) => {
+      b.querySelector('.cmd-text').textContent = t(labels[b.dataset.cmd]);
+      b.lang = DL();
+    });
+  }
+  micEl.disabled = !state.micAvailable;
   updateMicStatus();
 }
 
-function renderBill() {
-  if (!billEls || !state.lang) return;
-  const card = billEls;
-  const s = state.spec || {};
-  const b = state.bill;
-  const q = (sel) => card.querySelector(sel);
-  q('h2').textContent = t('formTitle');
-  const labels = { name: 'fieldName', consumer: 'fieldConsumer', mobile: 'fieldMobile', login: 'fieldLogin', amount: 'fieldAmount' };
-  for (const [field, key] of Object.entries(labels)) {
-    const row = q('.field[data-field="' + field + '"]');
-    row.querySelector('dt').textContent = t(key);
-    const active = s.field === field;
-    row.classList.toggle('active', active);
-    if (active) row.setAttribute('aria-current', 'step'); else row.removeAttribute('aria-current');
-  }
-  for (const field of ['name', 'consumer', 'mobile']) {
-    const dd = q('.field[data-field="' + field + '"] dd');
-    const preview = s.field === field && state.kind === 'value' && field !== 'name' && state.preview;
-    const v = preview ? state.preview : b[field];
-    dd.textContent = field === 'name' ? v : groupDigits(v);
-    dd.classList.toggle('preview', Boolean(preview));
-  }
-  q('.field[data-field="amount"] dd').textContent = t('amountShown');
-  const loginRow = q('.field[data-field="login"]');
-  loginRow.hidden = !b.login;
-  if (b.login) {
-    q('.login-user').textContent = loginLabel(b.login.key) + ' — ' + b.login.username;
-    q('.pw-label').textContent = t('fieldPassword') + ':';
-    const dots = q('.password-dots');
-    dots.textContent = '●'.repeat(b.login.length);
+function renderLanguage() {
+  document.querySelectorAll('.lang-card').forEach((c) => c.classList.toggle('selected', c.dataset.lang === state.lang));
+}
+
+function renderTap() {
+  const spec = state.spec || {};
+  const key = spec.loginKey;
+  const fp = $('btn-fingerprint');
+  if (key && fp.dataset.state === 'ready') $('fingerprint-label').textContent = t('confirmButton') + ' — ' + loginLabel(key);
+  $('fingerprint-note').textContent = t('fingerprintNote');
+  const login = state.bill.login;
+  $('login-filled').hidden = !(login && fp.dataset.state === 'done');
+  if (login) {
+    $('lf-user-label').textContent = loginLabel(login.key);
+    $('lf-user').textContent = login.username;
+    $('lf-pass-label').textContent = t('fieldPassword');
+    const dots = $('lf-dots');
+    dots.textContent = '●'.repeat(login.length);
     dots.setAttribute('aria-label', t('passwordHidden'));
   }
-  const banner = q('.paid-banner');
-  banner.hidden = !b.paid;
-  banner.textContent = b.paid ? '✓ ' + t('paidBanner') : '';
 }
 
-let paperCard = null;
-
-function addPaperCard() {
-  paperCard = addCard('paper-card');
-  paperCard.innerHTML = '<h2></h2><p class="muted mock-note" hidden></p><dl class="fields"></dl>';
-  renderPaperForm();
+function renderReview() {
+  const b = state.bill;
+  $('rv-name').textContent = b.name;
+  $('rv-consumer').textContent = groupDigits(b.consumer);
+  $('rv-mobile').textContent = groupDigits(b.mobile);
+  $('rv-login-row').hidden = !b.login;
+  if (b.login) $('rv-login').textContent = (LOGIN_ICONS[b.login.key] || '') + ' ' + loginLabel(b.login.key);
 }
 
-function renderPaperForm() {
+let saveCardsFor = null;
+function renderSave() {
+  const box = $('save-cards');
+  if (saveCardsFor === state.spec && box.children.length) return;   // keep what the person typed
+  saveCardsFor = state.spec;
+  box.textContent = '';
+  const b = state.bill;
+  for (const key of SAVE_FIELDS) {
+    const card = document.createElement('div');
+    card.className = 'save-card';
+    const h = document.createElement('h3');
+    h.textContent = titleCase(savedPhraseFor(key, DL()));
+    const v = document.createElement('p');
+    v.className = 'save-value' + (key === 'name' ? '' : ' digits');
+    v.textContent = key === 'name' ? b.name : groupDigits(b[key]);
+    const lab = document.createElement('label');
+    lab.textContent = t('spokenLabel');
+    const input = document.createElement('input');
+    input.dataset.key = key;
+    input.value = savedPhraseFor(key, SL());
+    input.lang = SL();
+    lab.append(input);
+    card.append(h, v, lab);
+    box.append(card);
+  }
+}
+
+function renderPreview(box) {
   const p = state.paper;
-  if (!paperCard || !p || !p.form || !state.lang) return;
-  paperCard.querySelector('h2').textContent = formTitle();
-  const mock = paperCard.querySelector('.mock-note');
-  mock.hidden = !p.mock;
-  mock.textContent = t('mockNotice');
-  const list = paperCard.querySelector('.fields');
+  box.textContent = '';
+  if (!p) return;
+  if (p.isPdf) {
+    const d = document.createElement('p');
+    d.className = 'pdf-icon';
+    d.textContent = '📄 ' + (p.fileName || t('pdfChosen'));
+    box.append(d);
+    return;
+  }
+  if (p.previewSrc) {
+    const img = document.createElement('img');
+    img.src = p.previewSrc;
+    img.alt = t('formPreview');
+    box.append(img);
+  }
+}
+
+function renderDetected() {
+  const p = state.paper;
+  renderPreview($('detected-preview'));
+  const title = $('detected-title');
+  const list = $('detected-fields');
+  title.textContent = '';
   list.textContent = '';
-  const activeId = state.spec && state.spec.field;
+  if (!p || !p.form) return;
+  const small = document.createElement('span');
+  small.textContent = t('detectedForm');
+  const strong = document.createElement('strong');
+  strong.textContent = formTitle();
+  title.append(small, strong);
+  const count = document.createElement('p');
+  count.className = 'muted';
+  count.textContent = fl('boxesFound', { n: p.form.fields.length }, DL());
+  list.append(count);
   for (const f of p.form.fields) {
-    const row = document.createElement('div');
-    row.className = 'field' + (f.id === activeId ? ' active' : '');
-    row.dataset.field = f.id;
-    if (f.id === activeId) row.setAttribute('aria-current', 'step');
-    const dt = document.createElement('dt');
-    dt.textContent = fieldLabel(f)(DL()) + (f.required ? ' *' : '');
-    const dd = document.createElement('dd');
-    const blank = isBlankType(f) || p.skipped.has(f.id);
-    dd.textContent = isBlankType(f) ? t('blank') : displayAnswer(f) || (p.skipped.has(f.id) ? t('blank') : '');
-    if (blank) dd.classList.add('preview');
-    row.append(dt, dd);
-    list.append(row);
+    const card = document.createElement('div');
+    card.className = 'field-card';
+    const name = document.createElement('span');
+    name.className = 'fc-name';
+    name.textContent = fieldLabel(f)(DL());
+    const meta = document.createElement('span');
+    meta.className = 'fc-meta';
+    meta.textContent = isBlankType(f) ? t('leaveBlank') : f.required ? t('required') : '';
+    name.append(meta);
+    card.append(name);
+    list.append(card);
+  }
+}
+
+function renderComplete() {
+  const p = state.paper;
+  const wrap = $('overlay-wrap');
+  if (!p || wrap.dataset.built) return;
+  wrap.textContent = '';
+  if (p.isPdf || !p.source) {
+    const list = document.createElement('div');
+    list.className = 'field-cards';
+    for (const f of p.form.fields) {
+      const card = document.createElement('div');
+      card.className = 'field-card' + (p.answers[f.id] ? ' filled' : '');
+      card.dataset.field = f.id;
+      const name = document.createElement('span');
+      name.className = 'fc-name';
+      name.textContent = fieldLabel(f)(DL());
+      const val = document.createElement('span');
+      val.className = 'fc-value';
+      val.textContent = isBlankType(f) ? t('blank') : displayAnswer(f) || t('blank');
+      card.append(name, val);
+      list.append(card);
+    }
+    wrap.append(list);
+  } else {
+    const c = document.createElement('canvas');
+    c.width = p.source.naturalWidth || p.source.width;
+    c.height = p.source.naturalHeight || p.source.height;
+    c.getContext('2d').drawImage(p.source, 0, 0, c.width, c.height);
+    c.setAttribute('role', 'img');
+    c.setAttribute('aria-label', formTitle());
+    wrap.append(c);
+    for (const f of p.form.fields) {
+      if (!f.box) continue;
+      const tag = document.createElement('span');
+      tag.className = 'overlay-answer' + (isBlankType(f) ? ' blank' : '');
+      tag.dataset.field = f.id;
+      tag.style.left = f.box.x * 100 + '%';
+      tag.style.top = f.box.y * 100 + '%';
+      tag.style.width = f.box.w * 100 + '%';
+      tag.style.height = f.box.h * 100 + '%';
+      tag.textContent = isBlankType(f) ? '' : displayAnswer(f);
+      tag.setAttribute('aria-label', fieldLabel(f)(DL()) + ': ' + (tag.textContent || t('blank')));
+      wrap.append(tag);
+    }
+  }
+  wrap.dataset.built = '1';
+}
+
+function renderSaved() {
+  const box = $('saved-list');
+  box.textContent = '';
+  const saved = getSavedDetails();
+  const keys = Object.keys(saved);
+  if (!keys.length) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = t('savedEmpty');
+    box.append(p);
+    return;
+  }
+  for (const key of keys) {
+    const card = document.createElement('div');
+    card.className = 'save-card';
+    const h = document.createElement('h3');
+    h.textContent = '“' + (saved[key].label || savedPhraseFor(key, DL())) + '”';
+    const v = document.createElement('p');
+    v.className = 'save-value' + (key === 'name' ? '' : ' digits');
+    v.textContent = key === 'name' ? saved[key].value : groupDigits(saved[key].value);
+    const del = button(t('deleteBtn'), 'btn btn-danger btn-block', () => { deleteSavedDetail(key); renderSaved(); });
+    card.append(h, v, del);
+    box.append(card);
+  }
+}
+
+function renderHelp() {
+  const ul = $('help-list');
+  ul.textContent = '';
+  for (const line of tl('helpBody', DL())) {
+    const li = document.createElement('li');
+    li.textContent = line;
+    li.lang = DL();
+    ul.append(li);
   }
 }
 
 // ---------- Typing ----------
 
-function updateMicIcon() {
-  const typing = Boolean(inputEl.value.trim());
-  micEl.classList.toggle('send', typing);
-  const lg = state.lang ? DL() : 'en';
-  micEl.setAttribute('aria-label', typing ? tl('send', lg) : 'Microphone');
-  micEl.disabled = !typing && !state.micAvailable;
-}
-
-$('composer').addEventListener('submit', (e) => {
+$('type-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const v = inputEl.value.trim();
   if (!v) return;
   inputEl.value = '';
-  updateMicIcon();
   stopListening();
   stopSpeaking();
   onUserInput(v, [v], 1, { typed: true });
 });
-inputEl.addEventListener('input', updateMicIcon);
 
 $('keypad').addEventListener('click', (e) => {
   const key = e.target.closest('button');
@@ -2034,10 +2292,48 @@ $('keypad').addEventListener('click', (e) => {
   $('keypad-display').textContent = state.typed ? groupDigits(state.typed) : '—';
 });
 
+$('btn-type').addEventListener('click', () => {
+  stopListening();
+  state.typeOpen = true;
+  renderStage();
+  if (!$('fallback-keypad').hidden) $('keypad').querySelector('button').focus(); else inputEl.focus();
+});
+
 // ---------- Buttons ----------
 
+$('btn-get-started').addEventListener('click', () => showLanguage());
+document.querySelectorAll('.lang-pick').forEach((b) => b.addEventListener('click', () => chooseLanguage(b.dataset.lang)));
+document.querySelectorAll('.lang-hear').forEach((b) => b.addEventListener('click', () => {
+  stopListening();
+  const lang = b.dataset.hear;
+  speak([mk(I18N.nativeName[lang] + '. ' + I18N.askLanguage[lang], '', '', lang)], { force: true });
+}));
+$('btn-speak-language').addEventListener('click', () => { stopSpeaking(); listenForLanguage(); });
+
+document.querySelectorAll('#s-home [data-option]').forEach((b) => b.addEventListener('click', () => {
+  const spec = state.spec;
+  if (state.kind !== 'choice' || spec.id !== 'greet') return;
+  stopListening();
+  stopSpeaking();
+  spec.onPick(b.dataset.option);
+}));
+$('btn-saved').addEventListener('click', () => showStatic('saved'));
+$('btn-help').addEventListener('click', () => showStatic('help'));
+$('btn-saved-back').addEventListener('click', () => greet());
+$('btn-help-back').addEventListener('click', () => greet());
+
+$('btn-fingerprint').addEventListener('click', tapFingerprint);
+
+$('file-camera').addEventListener('change', (e) => loadFile(e.target.files[0]));
+$('file-upload').addEventListener('change', (e) => loadFile(e.target.files[0]));
+
+document.querySelectorAll('[data-cmd]').forEach((b) => b.addEventListener('click', () => {
+  stopListening();
+  stopSpeaking();
+  runCommand(b.dataset.cmd);
+}));
+
 micEl.addEventListener('click', () => {
-  if (inputEl.value.trim()) { $('composer').requestSubmit(); return; }
   if (state.listening || afterSpeaking || state.cycle) {
     const wasCycle = state.cycle;
     stopListening();
@@ -2050,41 +2346,18 @@ micEl.addEventListener('click', () => {
   else listenNow();
 });
 
-$('commands').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-cmd]');
-  if (!b) return;
-  stopListening();
-  stopSpeaking();
-  runCommand(b.dataset.cmd);
-});
+// ---------- Settings ----------
 
-function closePlusMenu() {
-  $('plus-menu').hidden = true;
-  $('plus').setAttribute('aria-expanded', 'false');
-}
-$('plus').addEventListener('click', () => {
-  const open = $('plus-menu').hidden;
-  $('plus-menu').hidden = !open;
-  $('plus').setAttribute('aria-expanded', String(open));
-});
-$('file-camera').addEventListener('change', (e) => loadFile(e.target.files[0]));
-$('file-upload').addEventListener('change', (e) => loadFile(e.target.files[0]));
-$('menu-sample').addEventListener('click', () => { stopListening(); stopSpeaking(); useSample(); });
-$('menu-bill').addEventListener('click', () => {
-  closePlusMenu();
-  if (!state.lang) return;
-  stopListening();
-  stopSpeaking();
-  state.history = [{ key: 'task', fn: greet }];
-  openBill();
-});
+$('btn-settings').addEventListener('click', () => { updateStaticLabels(); fillVoiceSettings(); $('settings').showModal(); });
+$('api-key-save').addEventListener('click', () => { setApiKey($('api-key').value); $('api-key').value = ''; updateStaticLabels(); });
+$('api-key-clear').addEventListener('click', () => { setApiKey(''); $('api-key').value = ''; updateStaticLabels(); });
 
 $('sel-speak').addEventListener('change', (e) => {
   const lang = e.target.value;
-  if (!state.lang) { chooseLanguage(lang); return; }
+  if (!state.lang) { $('settings').close(); chooseLanguage(lang); return; }
   state.lang = lang;
   render();
-  if (['value', 'choice', 'confirm', 'spell', 'tap', 'ai'].includes(state.kind)) present(state.kind, state.spec);
+  fillVoiceSettings();
 });
 $('sel-show').addEventListener('change', (e) => {
   state.displayLang = e.target.value;
@@ -2093,9 +2366,54 @@ $('sel-show').addEventListener('change', (e) => {
   render();
 });
 
-$('btn-settings').addEventListener('click', () => { updateStaticLabels(); $('settings').showModal(); });
-$('api-key-save').addEventListener('click', () => { setApiKey($('api-key').value); $('api-key').value = ''; updateStaticLabels(); });
-$('api-key-clear').addEventListener('click', () => { setApiKey(''); $('api-key').value = ''; updateStaticLabels(); });
+function setVoiceOn(on) {
+  voicePrefs.on = on;
+  saveVoicePrefs();
+  if (!on) stopSpeaking();
+  updateStaticLabels();
+  $('voice-on').checked = on;
+}
+
+function fillVoiceSettings() {
+  const code = I18N.speechCode[SL()];
+  const sel = $('voice-select');
+  sel.textContent = '';
+  const def = document.createElement('option');
+  def.value = '';
+  def.textContent = t('voiceDefault');
+  sel.append(def);
+  for (const v of voicesFor(code)) {
+    const o = document.createElement('option');
+    o.value = v.name;
+    o.textContent = v.name + (v.localService ? '' : ' ☁');
+    sel.append(o);
+  }
+  sel.value = voicePrefs.voices[code] || '';
+  $('voice-on').checked = voicePrefs.on;
+  for (const k of ['rate', 'pitch', 'volume']) {
+    $('voice-' + k).value = voicePrefs[k];
+    $('voice-' + k + '-out').textContent = Math.round(voicePrefs[k] * 100) + '%';
+  }
+}
+
+$('btn-sound').addEventListener('click', () => setVoiceOn(!voicePrefs.on));
+$('voice-on').addEventListener('change', (e) => setVoiceOn(e.target.checked));
+$('voice-select').addEventListener('change', (e) => {
+  voicePrefs.voices[I18N.speechCode[SL()]] = e.target.value;
+  saveVoicePrefs();
+});
+for (const k of ['rate', 'pitch', 'volume']) {
+  $('voice-' + k).addEventListener('input', (e) => {
+    voicePrefs[k] = Number(e.target.value);
+    $('voice-' + k + '-out').textContent = Math.round(voicePrefs[k] * 100) + '%';
+    saveVoicePrefs();
+  });
+}
+$('voice-test').addEventListener('click', () => {
+  stopListening();
+  speak([S(state.lang ? 'askName' : 'askLanguage')], { force: true });
+});
+if (synth && synth.addEventListener) synth.addEventListener('voiceschanged', () => { if ($('settings').open) fillVoiceSettings(); });
 
 // The photo never outlives the page.
 window.addEventListener('pagehide', clearPhoto);
@@ -2105,33 +2423,6 @@ window.addEventListener('pagehide', clearPhoto);
 seedDemoLogins();
 if (!Recognition) micUnavailable();
 render();
-
-function speakQuestionOnLoad() {
-  askLanguage().then((outcome) => {
-    if (outcome === 'ok') { if (!state.lang) listenForLanguage(); return; }
-    if (outcome !== 'blocked') return;
-    setSpeaking(false);
-    updateMicStatus(allLanguages('tapScreenToHear'));
-    const onFirstTap = (event) => {
-      document.removeEventListener('pointerdown', onFirstTap, true);
-      document.removeEventListener('keydown', onFirstTap, true);
-      if (state.lang || event.target.closest('button, select, input')) { updateMicStatus(); return; }
-      speak(I18N.order.map((lang) => mk(I18N.askLanguage[lang], '', '', lang)), { bubble: false })
-        .then((o) => { if (o === 'ok' && !state.lang) listenForLanguage(); });
-    };
-    document.addEventListener('pointerdown', onFirstTap, true);
-    document.addEventListener('keydown', onFirstTap, true);
-  });
-}
-
-if (synth && synth.getVoices().length === 0 && !window.fakeSpeech) {
-  let started = false;
-  const go = () => { if (!started) { started = true; speakQuestionOnLoad(); } };
-  synth.addEventListener('voiceschanged', go, { once: true });
-  setTimeout(go, 1000);
-} else {
-  speakQuestionOnLoad();
-}
 
 // For tests.html.
 window.VF = { state, CONFIG, runCommand };

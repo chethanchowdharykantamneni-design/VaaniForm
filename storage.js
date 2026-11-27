@@ -30,11 +30,35 @@ function getSavedDetails() {
   return storeGet('saved', {});
 }
 
-// details: { name, consumer, mobile }
+// details: { name: 'Ravi', consumer: '…' } or { name: { value: 'Ravi', label: 'my name' } }.
+// label is the phrase the person says to use it again (their own words, optional).
 function saveDetails(details) {
   const saved = getSavedDetails();
-  for (const [k, v] of Object.entries(details)) if (v) saved[k] = { value: v, savedAt: Date.now() };
+  for (const [k, v] of Object.entries(details)) {
+    const value = v && typeof v === 'object' ? v.value : v;
+    const label = v && typeof v === 'object' ? (v.label || '').trim() : '';
+    if (value) saved[k] = { value, label, savedAt: Date.now() };
+  }
   storeSet('saved', saved);
+}
+
+function deleteSavedDetail(key) {
+  const saved = getSavedDetails();
+  delete saved[key];
+  storeSet('saved', saved);
+}
+
+// ---------- Voice preferences ----------
+// Silent by default: messages are shown, not read aloud, until the person turns the voice on.
+
+const VOICE_DEFAULTS = { on: false, rate: 0.85, pitch: 1, volume: 0.7, voices: {} };
+
+function getVoicePrefs() {
+  return { ...VOICE_DEFAULTS, ...storeGet('voice', {}) };
+}
+
+function setVoicePrefs(prefs) {
+  storeSet('voice', prefs);
 }
 
 // ---------- Saved logins ----------

@@ -118,7 +118,8 @@
     async function openApp(extra = '') {
       clearTestStorage();
       const frame = document.createElement('iframe');
-      frame.src = 'index.html?fakespeech&store=test&silence=250&idle=150' + extra;
+      // Most flows check what is said aloud, so they turn the voice on; the default is silent.
+      frame.src = 'index.html?fakespeech&store=test&silence=250&idle=150&fp=40' + (extra.includes('voice=') ? '' : '&voice=on') + extra;
       document.getElementById('frames').appendChild(frame);
       await new Promise((r) => { frame.onload = r; });
       const w = frame.contentWindow;
@@ -130,12 +131,25 @@
 
     const flows = [];
     const flow = (name, fn, extra = '') => flows.push({ name, fn, extra });
-    const bubbles = (app, who) => [...app.doc.querySelectorAll('#chat .msg.' + who)];
-    const lastBubble = (app, who) => bubbles(app, who).slice(-1)[0];
+    const $$ = (app, sel) => app.doc.querySelector(sel);
+    // Welcome screen → language screen (which listens for the language).
+    const start = (app) => $$(app, '#btn-get-started').click();
     const typeAndSend = (app, text) => {
-      app.doc.getElementById('text-input').value = text;
-      app.doc.getElementById('composer').requestSubmit();
+      $$(app, '#text-input').value = text;
+      $$(app, '#type-form').requestSubmit();
     };
+
+    flow('welcome screen comes first, with one primary action', async (app) => {
+      const problems = [];
+      if (app.VF.state.screen !== 'welcome') problems.push('screen ' + app.VF.state.screen);
+      if (!visible($$(app, '#btn-get-started'))) problems.push('no Get Started');
+      if (!$$(app, '#s-welcome h1').textContent.includes('Forms made easy. Just speak.')) problems.push('heading');
+      if (visible($$(app, '#dock'))) problems.push('mic shown on welcome');
+      if (!$$(app, '.welcome-art title').textContent) problems.push('illustration has no text alternative');
+      start(app);
+      await waitFor(() => app.VF.state.screen === 'language' && visible($$(app, '.lang-pick[data-lang="te"]')), 'language cards');
+      return problems;
+    });
 
     flow('(a) Hindi flow completes by voice only', async (app) => {
       app.say(
@@ -146,45 +160,55 @@
         'नौ आठ सात छह पांच चार तीन दो एक शून्य', 'हाँ',
         'नहीं',          // no saved login
         'हाँ',           // shall I pay?
+        'हाँ',           // continue after "Payment Successful"
         'हाँ',           // save for next time?
       );
-      await waitFor(() => app.VF.state.spec.id === 'done', 'the end of the flow');
+      start(app);
+      await waitFor(() => app.VF.state.bill.paid && app.VF.state.spec.id === 'greet', 'back home after saving');
       const s = app.VF.state;
       const saved = app.w.getSavedDetails();
       const problems = [];
       if (s.lang !== 'hi') problems.push('lang ' + s.lang);
-      if (!s.bill.paid) problems.push('not paid');
       if (s.bill.name !== 'Ram Kumar') problems.push('name ' + s.bill.name);
       if (s.bill.consumer !== '1234567890') problems.push('consumer ' + s.bill.consumer);
       if (s.bill.mobile !== '9876543210') problems.push('mobile ' + s.bill.mobile);
       if (!saved.name || saved.name.value !== 'Ram Kumar') problems.push('saved ' + JSON.stringify(saved));
       if (!spokenText(app).includes('भुगतान हो गया (डेमो)')) problems.push('no payment line');
       if (app.fake.heardLangs.some((l) => l !== 'hi-IN')) problems.push('listened in ' + app.fake.heardLangs.join(','));
-      if (bubbles(app, 'user').length < 10) problems.push('answers not shown as chat messages');
-      if (!app.doc.querySelector('.bill-card .paid-banner:not([hidden])')) problems.push('no paid banner in the bill card');
+      if ($$(app, '#rv-consumer').textContent !== '12345 67890') problems.push('review card: ' + $$(app, '#rv-consumer').textContent);
       return problems;
     });
 
     flow('(c) a 9-digit consumer number is rejected', async (app) => {
       app.say('english', 'pay my electricity bill', 'Ravi', 'yes', 'nine eight seven six five four three two one');
+      start(app);
       await waitFor(() => spokenText(app).includes('I heard 9 digits. A consumer number has 10. Please say it again.'), 'the 9-digit message');
-      return app.VF.state.bill.consumer === '' ? [] : ['consumer was accepted: ' + app.VF.state.bill.consumer];
+      const problems = [];
+      if (app.VF.state.bill.consumer !== '') problems.push('consumer was accepted: ' + app.VF.state.bill.consumer);
+      const fb = $$(app, '#s-stage .q-feedback.error');
+      if (!fb || !fb.textContent.includes('I heard 9 digits')) problems.push('error not shown on screen');
+      if ($$(app, '#progress-label').textContent !== 'Step 2 of 7') problems.push('progress: ' + $$(app, '#progress-label').textContent);
+      return problems;
     });
 
     flow('(d) three silent tries switch to the keypad', async (app) => {
       app.say('english', 'electricity bill', 'Ravi', 'yes', null, null, null);
-      await waitFor(() => visible(app.doc.getElementById('fallback-keypad')), 'the keypad');
+      start(app);
+      await waitFor(() => visible($$(app, '#fallback-keypad')), 'the keypad');
       const problems = [];
       if ((spokenText(app).match(/I could not hear you/g) || []).length !== 3) problems.push('expected 3 "could not hear" lines');
-      for (const k of '9876543210') app.doc.querySelector('#keypad [data-key="' + k + '"]').click();
-      app.doc.getElementById('key-done').click();
+      for (const k of '9876543210') $$(app, '#keypad [data-key="' + k + '"]').click();
+      $$(app, '#key-done').click();
       await waitFor(() => app.VF.state.kind === 'confirm' && app.VF.state.bill.consumer === '9876543210', 'typed number to be read back');
+      if ($$(app, '#answer-value').textContent !== '98765 43210') problems.push('answer card: ' + $$(app, '#answer-value').textContent);
+      if ($$(app, '#s-stage [data-answer="yes"]').textContent !== 'Yes, that’s correct') problems.push('yes button label');
       return problems;
     });
 
     flow('(d) three silent tries at the name: type in the text box', async (app) => {
       app.say('english', 'electricity bill', null, null, null);
-      await waitFor(() => app.VF.state.fallbackShown && app.doc.activeElement === app.doc.getElementById('text-input'), 'the text box to be focused');
+      start(app);
+      await waitFor(() => app.VF.state.fallbackShown && visible($$(app, '#type-form')), 'the text box');
       typeAndSend(app, 'Ravi Kumar');
       await waitFor(() => app.VF.state.bill.name === 'Ravi Kumar', 'typed name');
       return [];
@@ -197,17 +221,19 @@
         'nine eight seven six five four three two one zero', 'yes',
         'nine eight seven six five four three two one zero', 'yes',
         'home');
+      start(app);
       await waitFor(() => app.VF.state.kind === 'tap', 'the Confirm button');
-      [...app.doc.querySelectorAll('.fingerprint')].slice(-1)[0].click();
-      await waitFor(() => app.VF.state.bill.login && app.VF.state.kind === 'confirm', 'login filled and review');
+      $$(app, '#btn-fingerprint').click();
+      await waitFor(() => app.VF.state.bill.login && app.VF.state.spec.field === 'review', 'login filled and bill review');
       const problems = [];
-      const dots = app.doc.querySelector('.bill-card .password-dots').textContent;
+      const dots = $$(app, '#lf-dots').textContent;
       if (dots !== '●'.repeat(secret.length)) problems.push('dots: ' + dots);
       if (spokenText(app).includes(secret)) problems.push('spoken');
       if (app.doc.documentElement.outerHTML.includes(secret)) problems.push('in the page');
       if ([...app.doc.querySelectorAll('input')].some((i) => i.value.includes(secret))) problems.push('in an input');
       if (Object.keys(localStorage).some((k) => (localStorage.getItem(k) || '').includes(secret))) problems.push('in localStorage');
       if (JSON.stringify(app.VF.state).includes(secret)) problems.push('in app state');
+      if (!$$(app, '#s-review .privacy') && !$$(app, '#s-tap .privacy')) problems.push('no privacy message');
       return problems;
     });
 
@@ -221,11 +247,13 @@
         '2345 6789 0123', 'yes',
         'skip',                                // PAN (optional)
         '12 Gandhi Road Vijayawada', 'yes',
-        'skip',                                // nominee (optional)
-        'yes');                                // make the PDF
-      await waitFor(() => app.doc.querySelector('.pdf-link[href]'), 'the PDF link', 25000);
-      const p = app.VF.state.paper;
+        'skip');                               // nominee (optional)
+      start(app);
+      await waitFor(() => app.VF.state.spec.field === 'full_name', 'the first question', 20000);
       const problems = [];
+      if ($$(app, '#progress-label').textContent !== 'Question 1 of 9') problems.push('progress: ' + $$(app, '#progress-label').textContent);
+      await waitFor(() => app.VF.state.spec.id === 'complete', 'the completed form', 25000);
+      const p = app.VF.state.paper;
       const expectedOrder = ['full_name', 'relative_name', 'dob', 'gender', 'mobile', 'aadhaar', 'pan', 'address', 'nominee'];
       if (show(p.asked) !== show(expectedOrder)) problems.push('asked ' + show(p.asked));
       const spoken = spokenText(app);
@@ -245,36 +273,38 @@
       if (p.answers.aadhaar !== '234567890123') problems.push('aadhaar ' + p.answers.aadhaar);
       if (p.answers.signature !== '' || p.answers.photo !== '') problems.push('signature/photo not blank');
       if (p.answers.pan !== '' || p.answers.nominee !== '') problems.push('skipped boxes not blank');
-      const aadhaarTag = app.doc.querySelector('.overlay-answer[data-field="aadhaar"]');
+      const aadhaarTag = $$(app, '.overlay-answer[data-field="aadhaar"]');
       if (!aadhaarTag || aadhaarTag.textContent !== 'XXXX XXXX 0123') problems.push('aadhaar overlay: ' + (aadhaarTag && aadhaarTag.textContent));
       const html = app.doc.documentElement.outerHTML;
       if (html.includes('234567890123') || html.includes('2345 6789 0123')) problems.push('full aadhaar shown in the page');
+      if (!visible($$(app, '#s-complete .sign-note'))) problems.push('no "sign it yourself" note');
+      app.w.open = () => null;   // Preview opens a tab: not in a test
+      $$(app, '#s-complete [data-option="download"]').click();
       if (!(p.pdfSize > 1000)) problems.push('pdf size ' + p.pdfSize);
       app.say('done');
-      await waitFor(() => app.VF.state.spec.id === 'done', 'finish');
+      await waitFor(() => app.VF.state.spec.id === 'greet', 'back home');
       if (app.VF.state.paper !== null) problems.push('photo state not cleared');
-      if (app.doc.querySelector('#chat img.thumb')) problems.push('photo still in the chat');
-      if (app.doc.querySelector('.overlay-wrap canvas')) problems.push('filled form still in the chat');
+      if ($$(app, '#detected-preview img')) problems.push('photo still on the page');
+      if ($$(app, '#overlay-wrap canvas')) problems.push('filled form still on the page');
       if (!spokenText(app).includes('The photo is deleted.')) problems.push('no deletion message');
       return problems;
     });
 
-    flow('chat shows the reading language large and the spoken words small', async (app) => {
-      const sel = app.doc.getElementById('sel-show');
+    flow('reading language large, spoken language small', async (app) => {
+      const sel = $$(app, '#sel-show');
       sel.value = 'en';
       sel.dispatchEvent(new Event('change'));
-      app.say('हिंदी', 'बिजली का बिल');
-      await waitFor(() => app.VF.state.spec.field === 'name', 'the name question');
-      await waitFor(() => !bubbles(app, 'user').some((b) => b.classList.contains('translating')), 'translations');
+      app.say('हिंदी', 'बिजली का बिल', 'मदद');
+      start(app);
+      await waitFor(() => app.VF.state.spec.field === 'name' && (spokenText(app).match(/आपका नाम क्या है\?/g) || []).length >= 2, 'help at the name question');
+      await waitFor(() => !$$(app, '#transcript-main').textContent.endsWith('…'), 'the translation');
       const problems = [];
-      const greeting = bubbles(app, 'bot').find((b) => b.querySelector('.msg-main').textContent.includes('Hello! Tell me what you need'));
-      if (!greeting) problems.push('greeting not shown in English');
-      else if (!((greeting.querySelector('.msg-orig') || {}).textContent || '').includes('नमस्ते')) problems.push('greeting has no small Hindi line');
-      else if (greeting.querySelector('.msg-main').textContent.includes('English selected')) problems.push('says English selected');
-      const said = bubbles(app, 'user').find((b) => (b.querySelector('.msg-orig') || {}).textContent === '🎤 बिजली का बिल');
-      if (!said) problems.push('user message has no original underneath');
-      else if (said.querySelector('.msg-main').textContent !== '[en] बिजली का बिल') problems.push('user message not translated: ' + said.querySelector('.msg-main').textContent);
-      if (!spokenText(app).includes('आपका नाम क्या है?')) problems.push('not spoken in Hindi');
+      const q = $$(app, '#s-stage .q-main');
+      const qo = $$(app, '#s-stage .q-orig');
+      if (!q || q.textContent !== 'What is your name?') problems.push('question: ' + (q && q.textContent));
+      if (!qo || !qo.textContent.includes('आपका नाम क्या है?')) problems.push('no small Hindi line');
+      if ($$(app, '#transcript-main').textContent !== '[en] मदद') problems.push('transcript: ' + $$(app, '#transcript-main').textContent);
+      if ($$(app, '#transcript-orig').textContent !== '🎤 मदद') problems.push('original: ' + $$(app, '#transcript-orig').textContent);
       return problems;
     }, '&fakeai');
 
@@ -287,12 +317,13 @@
           updates: [{ field_id: 'full_name', value: 'Sita Devi' }, { field_id: 'dob', value: '31/02/1960' }, { field_id: 'signature', value: 'Sita' }] }),
         turn({ reply_spoken: 'Please say your date of birth again.', reply_display: 'Please say your date of birth again.', awaiting_field_id: 'dob' }),
         turn({ reply_spoken: 'Now your Aadhaar number, please.', reply_display: 'Now your Aadhaar number, please.', awaiting_field_id: 'aadhaar',
-          updates: [{ field_id: 'dob', value: '15/08/1960' }], quick_replies: [] }),
+          updates: [{ field_id: 'dob', value: '15/08/1960' }] }),
         turn({ reply_spoken: 'The form is ready.', reply_display: 'The form is ready.', done: true }),
       );
       app.say('english', 'fill a paper form', 'sample', 'yes', 'yes', 'for me',
         'Sita Devi', '15 August 1960', '2345 6789 0123', 'yes');
-      await waitFor(() => app.VF.state.spec.id === 'overlay', 'the filled form', 20000);
+      start(app);
+      await waitFor(() => app.VF.state.spec.id === 'complete', 'the filled form', 20000);
       const p = app.VF.state.paper;
       const problems = [];
       if (p.answers.full_name !== 'Sita Devi') problems.push('name ' + p.answers.full_name);
@@ -315,19 +346,22 @@
 
     flow('"no" to a number re-asks only the wrong part', async (app) => {
       app.say('english', 'bill', 'Ravi', 'yes', 'one two three four five six seven eight nine zero', 'no', 'first', 'five four three two one');
+      start(app);
       await waitFor(() => app.VF.state.kind === 'confirm' && app.VF.state.bill.consumer === '5432167890', 'the corrected number');
       return [];
     });
 
     flow('low confidence asks "Did you say …?" first', async (app) => {
       app.say('english', 'bill', { text: 'Ravi', confidence: 0.4 });
+      start(app);
       await waitFor(() => spokenText(app).includes('Did you say Ravi?'), '"Did you say Ravi?"');
       return [];
     });
 
     flow('commands: repeat, go back, help', async (app) => {
       app.say('english', 'bill', 'repeat', 'help', 'go back');
-      await waitFor(() => app.VF.state.spec.id === 'greet' && (spokenText(app).match(/Tell me what you need/g) || []).length === 2, 'back at the first question');
+      start(app);
+      await waitFor(() => app.VF.state.spec.id === 'greet' && (spokenText(app).match(/What would you like to do\?/g) || []).length === 2, 'back home');
       const spoken = spokenText(app);
       const problems = [];
       if ((spoken.match(/What is your name\?/g) || []).length < 3) problems.push('name not repeated');
@@ -335,35 +369,70 @@
       return problems;
     });
 
-    flow('saved details come back under "my name"', async (app) => {
+    flow('saved details come back under "my name", and can be deleted', async (app) => {
       app.w.saveDetails({ name: 'Ravi Kumar', consumer: '1234567890' });
       app.say('english', 'bill', 'my name', 'yes', 'my consumer number');
+      start(app);
       await waitFor(() => app.VF.state.bill.consumer === '1234567890' && app.VF.state.kind === 'confirm', 'saved consumer number');
-      return app.VF.state.bill.name === 'Ravi Kumar' ? [] : ['name ' + app.VF.state.bill.name];
+      const problems = app.VF.state.bill.name === 'Ravi Kumar' ? [] : ['name ' + app.VF.state.bill.name];
+      app.VF.runCommand('back');
+      app.VF.runCommand('back');
+      app.VF.runCommand('back');
+      await waitFor(() => app.VF.state.spec.id === 'greet', 'home');
+      $$(app, '#btn-saved').click();
+      await waitFor(() => app.VF.state.screen === 'saved' && app.doc.querySelectorAll('#saved-list .save-card').length === 2, 'saved list');
+      app.doc.querySelector('#saved-list .btn-danger').click();
+      if (Object.keys(app.w.getSavedDetails()).length !== 1) problems.push('delete did not work');
+      return problems;
     });
 
     flow('spell mode echoes each letter', async (app) => {
       app.say('english', 'bill', 'spell', 'R', 'A', 'M', 'U', 'done');
+      start(app);
       await waitFor(() => app.VF.state.bill.name === 'Ramu', 'spelled name');
       return [];
     });
 
-    flow('the + button opens the sample form', async (app) => {
+    flow('Upload Form on the home screen, then the sample form', async (app) => {
       app.say('english');
-      await waitFor(() => app.VF.state.spec.id === 'greet', 'the greeting');
-      app.doc.getElementById('plus').click();
-      if (app.doc.getElementById('plus-menu').hidden) return ['menu did not open'];
-      app.doc.getElementById('menu-sample').click();
+      start(app);
+      await waitFor(() => app.VF.state.spec.id === 'greet', 'the home screen');
+      $$(app, '#s-home [data-option="paper"]').click();
+      await waitFor(() => app.VF.state.screen === 'upload', 'the upload screen');
+      const problems = [];
+      if (!visible($$(app, '#file-camera').closest('label'))) problems.push('no Take a Photo');
+      $$(app, '#s-upload [data-option="sample"]').click();
       await waitFor(() => spokenText(app).includes('In demo mode I read this photo on this phone'), 'the consent question');
-      return app.doc.querySelector('#chat img.thumb') ? [] : ['no picture in the chat'];
+      if (!$$(app, '#detected-preview img')) problems.push('no preview of the form');
+      return problems;
     });
 
+    flow('silent by default: nothing read aloud, mic still listens', async (app) => {
+      app.say('english', 'electricity bill');
+      start(app);
+      await waitFor(() => app.VF.state.spec.field === 'name' && app.VF.state.listening, 'listening for the name');
+      const problems = [];
+      if (app.fake.spoken.length) problems.push('spoke: ' + app.fake.spoken.join(' / '));
+      if ($$(app, '#s-stage .q-main').textContent !== 'What is your name?') problems.push('question not shown');
+      const sound = $$(app, '#btn-sound');
+      if (sound.getAttribute('aria-pressed') !== 'false' || !sound.textContent.includes('Voice: Off')) problems.push('sound button: ' + sound.textContent);
+      $$(app, '#s-stage .q-listen').click();
+      await waitFor(() => app.fake.spoken.join(' ').includes('What is your name?'), 'Listen to speak the question');
+      sound.click();
+      if (!app.w.getVoicePrefs().on) problems.push('voice-on not saved');
+      const before = app.fake.spoken.length;
+      app.say('Ravi');
+      await waitFor(() => app.fake.spoken.length > before, 'the confirm question to be spoken');
+      return problems;
+    }, '&voice=off');
+
     flow('microphone denied switches to tap-only mode', async (app) => {
+      start(app);
       await waitFor(() => app.VF.state.micAvailable === false, 'mic marked unavailable');
-      app.doc.querySelector('#chips [data-lang="en"]').click();
-      await waitFor(() => app.doc.querySelector('#chips [data-option="bill"]'), 'task buttons');
-      app.doc.querySelector('#chips [data-option="bill"]').click();
-      await waitFor(() => app.VF.state.spec.field === 'name', 'the name question');
+      $$(app, '.lang-pick[data-lang="en"]').click();
+      await waitFor(() => app.VF.state.spec.id === 'greet', 'home');
+      $$(app, '#s-home [data-option="bill"]').click();
+      await waitFor(() => app.VF.state.spec.field === 'name' && visible($$(app, '#type-form')), 'the name question with a text box');
       typeAndSend(app, 'Ravi');
       await waitFor(() => app.VF.state.kind === 'confirm', 'typed name confirmed');
       return [];

@@ -2,111 +2,370 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#000000">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#3730A3">
   <title>VaaniForm</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="topbar">
-    <h1>VaaniForm</h1>
-    <div class="langs">
-      <label><span id="lbl-speak">I speak</span>
-        <select id="sel-speak">
-          <option value="" disabled selected>—</option>
-          <option value="hi" lang="hi">हिन्दी</option>
-          <option value="te" lang="te">తెలుగు</option>
-          <option value="en">English</option>
-        </select>
-      </label>
-      <label><span id="lbl-show">Show in</span>
-        <select id="sel-show">
-          <option value="" disabled selected>—</option>
-          <option value="hi" lang="hi">हिन्दी</option>
-          <option value="te" lang="te">తెలుగు</option>
-          <option value="en">English</option>
-        </select>
-      </label>
+<div class="app" id="app">
+
+  <header class="topbar" id="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+        <path d="M24 4C12.4 4 3 12 3 22c0 5.6 3 10.6 7.7 13.9L9 44l9.3-5.1c1.8.4 3.7.6 5.7.6 11.6 0 21-8 21-17.5S35.6 4 24 4z" fill="#3730A3"/>
+        <rect x="19.5" y="11" width="9" height="15" rx="4.5" fill="#fff"/>
+        <path d="M15.5 22.5a8.5 8.5 0 0 0 17 0" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+        <path d="M24 31v3.5" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>
+      <span class="brand-name">VaaniForm</span>
     </div>
-    <button id="btn-settings" class="icon-btn" aria-label="Settings">⚙</button>
+    <div class="top-actions">
+      <button id="btn-sound" class="pill" aria-pressed="false">
+        <span class="pill-icon" aria-hidden="true">🔇</span><span class="pill-text">Voice: Off</span>
+      </button>
+      <button id="btn-settings" class="pill"><span class="pill-icon" aria-hidden="true">⚙</span><span class="pill-text">Settings</span></button>
+    </div>
   </header>
 
-  <!-- The conversation. Every spoken line appears here as a message. -->
-  <main id="chat" class="chat" aria-live="polite" aria-relevant="additions"></main>
+  <div id="progress" class="progress" hidden>
+    <div class="progress-row">
+      <span id="progress-label" class="progress-label"></span>
+    </div>
+    <div class="progress-bar" role="progressbar" aria-labelledby="progress-label" aria-valuemin="0" aria-valuemax="100">
+      <span id="progress-fill"></span>
+    </div>
+  </div>
 
-  <footer class="dock">
-    <p id="notice" class="notice" role="alert" hidden></p>
-    <!-- What the microphone is hearing right now -->
-    <p id="live" class="live" aria-hidden="true" hidden></p>
-    <!-- Spell mode: letters so far -->
-    <p id="spell-buffer" class="spell-buffer" aria-live="polite" hidden></p>
+  <main id="screens" class="screens">
 
-    <!-- Answer buttons for the current question -->
-    <div id="chips" class="chips" role="group" aria-label="Answers" hidden></div>
+    <!-- 1. Welcome -->
+    <section id="s-welcome" class="screen welcome">
+      <svg class="welcome-logo" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+        <path d="M24 4C12.4 4 3 12 3 22c0 5.6 3 10.6 7.7 13.9L9 44l9.3-5.1c1.8.4 3.7.6 5.7.6 11.6 0 21-8 21-17.5S35.6 4 24 4z" fill="#3730A3"/>
+        <rect x="19.5" y="11" width="9" height="15" rx="4.5" fill="#fff"/>
+        <path d="M15.5 22.5a8.5 8.5 0 0 0 17 0" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+        <path d="M24 31v3.5" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>
+      <h1 class="welcome-title" data-t="welcomeHeading">Forms made easy. Just speak.</h1>
+      <p class="welcome-sub" data-t="welcomeSub">Your language. Your voice. Your choice.</p>
+      <p class="welcome-also" lang="hi">बस बोलिए · <span lang="te">మాట్లాడండి చాలు</span></p>
 
-    <!-- Number keypad: after 3 failed tries, or always when the mic is off -->
-    <div id="fallback-keypad" class="keypad-wrap" hidden>
-      <output id="keypad-display" class="keypad-display" aria-live="polite"></output>
-      <div id="keypad" class="keypad" role="group">
-        <button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button>
-        <button data-key="4">4</button><button data-key="5">5</button><button data-key="6">6</button>
-        <button data-key="7">7</button><button data-key="8">8</button><button data-key="9">9</button>
-        <button data-key="del" id="key-del" aria-label="Delete">⌫</button><button data-key="0">0</button><button data-key="done" id="key-done" class="key-done" aria-label="Done">✓</button>
+      <svg class="welcome-art" viewBox="0 0 320 240" role="img" aria-labelledby="art-title">
+        <title id="art-title" data-t="welcomeArt">An elderly person smiling and speaking to a smartphone</title>
+        <circle cx="160" cy="128" r="104" fill="#EDE9FE"/>
+        <!-- speech bubble -->
+        <g>
+          <rect x="196" y="34" width="96" height="58" rx="18" fill="#3730A3"/>
+          <path d="M214 92l-6 18 20-18z" fill="#3730A3"/>
+          <rect x="216" y="52" width="10" height="22" rx="5" fill="#fff"/>
+          <rect x="234" y="46" width="10" height="34" rx="5" fill="#fff"/>
+          <rect x="252" y="55" width="10" height="16" rx="5" fill="#fff"/>
+          <rect x="270" y="50" width="10" height="26" rx="5" fill="#fff"/>
+        </g>
+        <!-- body: kurta / saree -->
+        <path d="M78 240c4-52 34-80 82-80s78 28 82 80z" fill="#3730A3"/>
+        <path d="M128 168l32 40 32-40" fill="none" stroke="#C7D2FE" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- neck and head -->
+        <rect x="146" y="138" width="28" height="26" rx="10" fill="#C68A5E"/>
+        <ellipse cx="160" cy="108" rx="40" ry="44" fill="#D9A27A"/>
+        <!-- white hair -->
+        <path d="M120 104c0-30 18-48 40-48s40 18 40 48c-6-14-14-22-24-24-10 8-30 10-48 6-4 4-6 10-8 18z" fill="#E5E7EB"/>
+        <circle cx="160" cy="58" r="12" fill="#E5E7EB"/>
+        <!-- glasses -->
+        <circle cx="145" cy="110" r="11" fill="none" stroke="#17172B" stroke-width="3"/>
+        <circle cx="175" cy="110" r="11" fill="none" stroke="#17172B" stroke-width="3"/>
+        <path d="M156 110h8" stroke="#17172B" stroke-width="3"/>
+        <!-- smile and bindi -->
+        <path d="M148 128q12 10 24 0" fill="none" stroke="#7C3F21" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="160" cy="88" r="3" fill="#DC2626"/>
+        <!-- hand holding phone -->
+        <rect x="188" y="118" width="34" height="58" rx="7" fill="#17172B"/>
+        <rect x="192" y="124" width="26" height="42" rx="3" fill="#A5B4FC"/>
+        <path d="M184 180c6-10 14-16 22-14 6 2 6 10 2 14z" fill="#D9A27A"/>
+        <path d="M232 112q14 18 0 36M244 104q22 26 0 52" fill="none" stroke="#6366F1" stroke-width="4" stroke-linecap="round"/>
+      </svg>
+
+      <div class="welcome-actions">
+        <button id="btn-get-started" class="btn btn-primary btn-block" data-t="getStarted">Get Started</button>
+        <p class="fine" data-t="noAccount">No account required</p>
       </div>
+    </section>
+
+    <!-- 2. Language -->
+    <section id="s-language" class="screen">
+      <h1 class="screen-title">Which language do you speak?</h1>
+      <p class="screen-sub"><span lang="hi">आप कौन सी भाषा बोलते हैं?</span><br><span lang="te">మీరు ఏ భాష మాట్లాడతారు?</span></p>
+      <div class="lang-cards">
+        <div class="lang-card" data-lang="hi">
+          <button class="lang-pick" data-lang="hi"><span class="lang-native" lang="hi">हिन्दी</span><span class="lang-en">Hindi</span></button>
+          <button class="lang-hear" data-hear="hi" aria-label="Listen: हिन्दी"><span aria-hidden="true">🔊</span><span class="hear-text">Listen</span></button>
+        </div>
+        <div class="lang-card" data-lang="te">
+          <button class="lang-pick" data-lang="te"><span class="lang-native" lang="te">తెలుగు</span><span class="lang-en">Telugu</span></button>
+          <button class="lang-hear" data-hear="te" aria-label="Listen: తెలుగు"><span aria-hidden="true">🔊</span><span class="hear-text">Listen</span></button>
+        </div>
+        <div class="lang-card" data-lang="en">
+          <button class="lang-pick" data-lang="en"><span class="lang-native">English</span><span class="lang-en">Indian English</span></button>
+          <button class="lang-hear" data-hear="en" aria-label="Listen: English"><span aria-hidden="true">🔊</span><span class="hear-text">Listen</span></button>
+        </div>
+      </div>
+      <button id="btn-speak-language" class="btn btn-secondary btn-block"><span aria-hidden="true">🎤</span> <span>Choose by speaking<small><span lang="hi">बोलकर चुनें</span> · <span lang="te">మాట్లాడి ఎంచుకోండి</span></small></span></button>
+    </section>
+
+    <!-- 3. Home -->
+    <section id="s-home" class="screen">
+      <div class="question" data-question></div>
+      <div class="action-cards">
+        <article class="action-card">
+          <svg class="action-art" viewBox="0 0 64 64" role="img" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#FEF3C7"/><path d="M36 8L16 36h14l-4 20 22-30H34z" fill="#F59E0B" stroke="#B45309" stroke-width="2" stroke-linejoin="round"/></svg>
+          <h2 data-t="homeBillTitle">Pay Electricity Bill</h2>
+          <p data-t="homeBillDesc">Pay your electricity bill using your voice.</p>
+          <button class="btn btn-primary btn-block" data-option="bill" data-t="startNow">Start Now</button>
+        </article>
+        <article class="action-card">
+          <svg class="action-art" viewBox="0 0 64 64" role="img" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#EDE9FE"/><path d="M20 12h18l10 10v30H20z" fill="#fff" stroke="#3730A3" stroke-width="2.5" stroke-linejoin="round"/><path d="M38 12v10h10" fill="none" stroke="#3730A3" stroke-width="2.5"/><path d="M25 30h18M25 37h18M25 44h11" stroke="#6366F1" stroke-width="2.5" stroke-linecap="round"/></svg>
+          <h2 data-t="homeFormTitle">Fill a Paper Form</h2>
+          <p data-t="homeFormDesc">Take a photo and fill your form by speaking.</p>
+          <button class="btn btn-primary btn-block" data-option="paper" data-t="uploadForm">Upload Form</button>
+        </article>
+      </div>
+      <div class="home-links">
+        <button id="btn-saved" class="btn btn-ghost"><span aria-hidden="true">🗂</span> <span data-t="savedDetails">Saved Details</span></button>
+        <button id="btn-help" class="btn btn-ghost"><span aria-hidden="true">❓</span> <span data-t="helpSupport">Help &amp; Support</span></button>
+      </div>
+    </section>
+
+    <!-- 4/5/11. Voice assistant: one question at a time, and answer confirmation -->
+    <section id="s-stage" class="screen">
+      <div class="question" data-question></div>
+      <div id="answer-card" class="answer-card" hidden>
+        <div class="answer-head"><span id="answer-label" class="answer-label"></span><span class="tick" aria-hidden="true">✓</span></div>
+        <p id="answer-value" class="answer-value"></p>
+      </div>
+      <div id="transcript" class="transcript" aria-live="polite">
+        <p class="transcript-label" data-t="youSaid">You said</p>
+        <p id="transcript-main" class="transcript-main"></p>
+        <p id="transcript-orig" class="transcript-orig" hidden></p>
+      </div>
+      <div class="answers" data-answers></div>
+      <p id="spell-buffer" class="spell-buffer" aria-live="polite" hidden></p>
+      <div id="type-area" class="type-area" hidden>
+        <form id="type-form" class="type-form" autocomplete="off">
+          <input id="text-input" type="text" enterkeyhint="done">
+          <button type="submit" class="btn btn-primary" id="text-done" data-t="btnDone">Done</button>
+        </form>
+        <div id="fallback-keypad" class="keypad-wrap" hidden>
+          <output id="keypad-display" class="keypad-display" aria-live="polite"></output>
+          <div id="keypad" class="keypad" role="group">
+            <button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button>
+            <button data-key="4">4</button><button data-key="5">5</button><button data-key="6">6</button>
+            <button data-key="7">7</button><button data-key="8">8</button><button data-key="9">9</button>
+            <button data-key="del" id="key-del">⌫</button><button data-key="0">0</button><button data-key="done" id="key-done" class="key-done">✓</button>
+          </div>
+        </div>
+      </div>
+      <div class="stage-links">
+        <button id="btn-type" class="link-btn"><span aria-hidden="true">⌨</span> <span data-t="typeInstead">Type instead</span></button>
+        <button id="btn-skip" class="link-btn" data-cmd="skip"></button>
+        <button id="btn-spell" class="link-btn" data-cmd="spell"></button>
+      </div>
+    </section>
+
+    <!-- 6. Login selection -->
+    <section id="s-login" class="screen">
+      <div class="question" data-question></div>
+      <div class="answers login-cards" data-answers></div>
+      <p class="privacy"><span aria-hidden="true">🔒</span> <span data-t="passwordPrivate">Your password stays private.</span></p>
+    </section>
+
+    <!-- 6b. Fingerprint confirm -->
+    <section id="s-tap" class="screen">
+      <div class="question" data-question></div>
+      <button id="btn-fingerprint" class="fingerprint" data-state="ready">
+        <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <path d="M32 8a22 22 0 0 0-22 22v4M54 34v-4A22 22 0 0 0 22 10.4" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
+          <path d="M18 46V30a14 14 0 0 1 28 0v6M46 44v4" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
+          <path d="M26 54V30a6 6 0 0 1 12 0v18M32 30v26" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
+        </svg>
+        <span id="fingerprint-label" class="fp-label"></span>
+        <small id="fingerprint-note" class="fp-note"></small>
+      </button>
+      <div id="login-filled" class="login-filled" hidden>
+        <p class="lf-row"><span class="lf-label" id="lf-user-label"></span><span id="lf-user"></span></p>
+        <p class="lf-row"><span class="lf-label" id="lf-pass-label"></span><span id="lf-dots" class="password-dots" role="img"></span></p>
+      </div>
+      <p class="privacy"><span aria-hidden="true">🔒</span> <span data-t="passwordPrivate">Your password stays private.</span></p>
+    </section>
+
+    <!-- 7. Bill review -->
+    <section id="s-review" class="screen">
+      <article class="bill-card">
+        <header class="bill-head">
+          <svg class="bill-logo" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="#3730A3"/><path d="M27 8L14 27h9l-3 13 14-20h-9z" fill="#FCD34D"/></svg>
+          <div><p class="bill-org">Demo Power Board</p><p class="bill-kind" data-t="billLabel">Electricity bill</p></div>
+          <span class="demo-tag" data-t="demoTransaction">Demo transaction</span>
+        </header>
+        <dl class="bill-rows">
+          <div><dt data-t="customerName">Customer name</dt><dd id="rv-name"></dd></div>
+          <div><dt data-t="fieldConsumer">Consumer number</dt><dd id="rv-consumer" class="digits"></dd></div>
+          <div><dt data-t="fieldMobile">Mobile number</dt><dd id="rv-mobile" class="digits"></dd></div>
+          <div id="rv-login-row" hidden><dt data-t="fieldLogin">Login</dt><dd id="rv-login"></dd></div>
+        </dl>
+        <div class="bill-amount"><span data-t="billAmount">Bill amount</span><strong data-t="amountShown">₹1,240</strong></div>
+      </article>
+      <div class="question" data-question></div>
+      <div class="answers" data-answers></div>
+    </section>
+
+    <!-- 8. Payment success -->
+    <section id="s-success" class="screen success">
+      <svg class="success-check" viewBox="0 0 120 120" aria-hidden="true">
+        <circle class="sc-circle" cx="60" cy="60" r="52" fill="#DCFCE7" stroke="#15803D" stroke-width="6"/>
+        <path class="sc-tick" d="M36 62l16 16 32-34" fill="none" stroke="#15803D" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <h1 class="screen-title" data-t="paymentSuccessful">Payment Successful!</h1>
+      <p class="success-amount" data-t="amountShown">₹1,240</p>
+      <p class="screen-sub" data-t="paymentSubtitle">This was a demo transaction. No real money was deducted.</p>
+      <div class="answers" data-answers></div>
+    </section>
+
+    <!-- 9. Save details -->
+    <section id="s-save" class="screen">
+      <div class="question" data-question></div>
+      <div id="save-cards" class="save-cards"></div>
+      <p class="privacy"><span aria-hidden="true">🔒</span> <span data-t="savePrivacy"></span></p>
+      <div class="answers" data-answers></div>
+    </section>
+
+    <!-- 10. Paper form upload -->
+    <section id="s-upload" class="screen">
+      <div class="question" data-question></div>
+      <div class="upload-area">
+        <svg class="corners-art" viewBox="0 0 200 150" role="img" aria-labelledby="corners-title">
+          <title id="corners-title" data-t="cornersArt">A form photographed with all four corners visible</title>
+          <rect x="10" y="8" width="180" height="134" rx="14" fill="#EDE9FE"/>
+          <rect x="52" y="22" width="96" height="108" rx="4" fill="#fff" stroke="#C7D2FE" stroke-width="2"/>
+          <path d="M66 42h68M66 56h68M66 70h50M66 84h68M66 98h40" stroke="#A5B4FC" stroke-width="5" stroke-linecap="round"/>
+          <path d="M42 30v-18h18M158 30v-18h-18M42 122v18h18M158 122v18h-18" fill="none" stroke="#3730A3" stroke-width="6" stroke-linecap="round"/>
+        </svg>
+        <p class="upload-tip" data-t="cornersTip">Keep all four corners of the paper inside the photo.</p>
+        <label class="btn btn-primary btn-block file-btn"><span aria-hidden="true">📷</span> <span data-t="takePhoto">Take a Photo</span>
+          <input id="file-camera" type="file" accept="image/*" capture="environment" class="visually-hidden"></label>
+        <label class="btn btn-secondary btn-block file-btn"><span aria-hidden="true">🖼</span> <span data-t="uploadGallery">Upload from Gallery</span>
+          <input id="file-upload" type="file" accept="image/*,application/pdf" class="visually-hidden"></label>
+      </div>
+      <div class="answers" data-answers></div>
+    </section>
+
+    <!-- 10b. Detected form: preview, title, fields, confirm the form type -->
+    <section id="s-detected" class="screen">
+      <div class="question" data-question></div>
+      <figure class="doc-preview">
+        <div id="detected-preview" class="preview-box"></div>
+        <figcaption id="detected-title" class="detected-title"></figcaption>
+      </figure>
+      <div class="answers" data-answers></div>
+      <div id="detected-fields" class="field-cards"></div>
+    </section>
+
+    <!-- 12. Completed form -->
+    <section id="s-complete" class="screen">
+      <h1 class="screen-title" data-t="completedHeading">Your form is ready</h1>
+      <div id="overlay-wrap" class="overlay-wrap"></div>
+      <p class="sign-note"><span aria-hidden="true">✍</span> <span data-t="signYourself">Please print this form and sign it yourself.</span></p>
+      <div class="answers complete-actions" data-answers></div>
+    </section>
+
+    <!-- Saved details -->
+    <section id="s-saved" class="screen">
+      <h1 class="screen-title" data-t="savedDetails">Saved Details</h1>
+      <div id="saved-list" class="save-cards"></div>
+      <button id="btn-saved-back" class="btn btn-secondary btn-block" data-t="backBtn">Back</button>
+    </section>
+
+    <!-- Help -->
+    <section id="s-help" class="screen">
+      <h1 class="screen-title" data-t="helpSupport">Help &amp; Support</h1>
+      <ul id="help-list" class="help-list"></ul>
+      <button id="btn-help-back" class="btn btn-secondary btn-block" data-t="backBtn">Back</button>
+    </section>
+  </main>
+
+  <!-- Fixed voice control -->
+  <footer id="dock" class="dock">
+    <p id="notice" class="notice" role="alert" hidden></p>
+    <div id="commands" class="commands" role="group" hidden>
+      <button data-cmd="repeat"><span aria-hidden="true">↻</span> <span class="cmd-text"></span></button>
+      <button data-cmd="back"><span aria-hidden="true">←</span> <span class="cmd-text"></span></button>
+      <button data-cmd="help"><span aria-hidden="true">?</span> <span class="cmd-text"></span></button>
     </div>
-
-    <!-- Commands for people who tap -->
-    <nav id="commands" class="commands" aria-label="Commands" hidden>
-      <button data-cmd="repeat"></button>
-      <button data-cmd="back"></button>
-      <button data-cmd="skip"></button>
-      <button data-cmd="spell"></button>
-      <button data-cmd="help"></button>
-    </nav>
-
-    <!-- The + menu -->
-    <div id="plus-menu" class="plus-menu" hidden>
-      <label class="menu-item"><span id="menu-camera"></span>
-        <input id="file-camera" type="file" accept="image/*" capture="environment" class="visually-hidden"></label>
-      <label class="menu-item"><span id="menu-upload"></span>
-        <input id="file-upload" type="file" accept="image/*,application/pdf" class="visually-hidden"></label>
-      <button id="menu-sample" class="menu-item"></button>
-      <button id="menu-bill" class="menu-item"></button>
-    </div>
-
-    <form id="composer" class="composer" autocomplete="off">
-      <input id="text-input" type="text" enterkeyhint="send" autocapitalize="sentences">
-      <button id="mic" type="button" class="mic" aria-label="Microphone" aria-pressed="false">
+    <div class="mic-row">
+      <button id="mic" class="mic" data-state="idle" aria-pressed="false">
+        <span class="mic-rings" aria-hidden="true"></span>
         <svg class="icon-mic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/>
         </svg>
-        <svg class="icon-send" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 20.5 21 12 3 3.5v6.6l12.5 1.9L3 13.9z"/></svg>
+        <span class="spinner" aria-hidden="true"></span>
+        <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="mic-state-icon" aria-hidden="true"></span>
       </button>
-      <button id="plus" type="button" class="plus" aria-label="Add a form or photo" aria-expanded="false" aria-controls="plus-menu">+</button>
-    </form>
-    <p id="mic-status" class="mic-status">Tap to speak</p>
+    </div>
+    <p id="mic-status" class="mic-status" aria-live="polite">Tap to speak</p>
   </footer>
+</div>
 
-  <dialog id="settings" class="settings">
-    <form method="dialog">
-      <h2 id="settings-title">Settings</h2>
-      <label for="api-key" id="api-key-label"></label>
-      <input id="api-key" type="password" autocomplete="off" spellcheck="false">
-      <div class="settings-buttons">
-        <button id="api-key-save" type="button"></button>
-        <button id="api-key-clear" type="button"></button>
-      </div>
-      <p id="ai-mode" class="muted"></p>
-      <button id="settings-close" value="close"></button>
-    </form>
-  </dialog>
+<dialog id="settings" class="settings">
+  <form method="dialog">
+    <h2 id="settings-title">Settings</h2>
 
-  <script src="fakespeech.js"></script>
-  <script src="i18n.js"></script>
-  <script src="parser.js"></script>
-  <script src="storage.js"></script>
-  <script src="paperform.js"></script>
-  <script src="ai.js"></script>
-  <script src="app.js"></script>
+    <h3 id="voice-heading"></h3>
+    <label class="check"><input id="voice-on" type="checkbox"> <span id="voice-on-label"></span></label>
+    <label for="voice-select" id="voice-select-label"></label>
+    <select id="voice-select"></select>
+    <label for="voice-rate"><span id="voice-rate-label"></span> <output id="voice-rate-out"></output></label>
+    <input id="voice-rate" type="range" min="0.5" max="1.3" step="0.05">
+    <label for="voice-pitch"><span id="voice-pitch-label"></span> <output id="voice-pitch-out"></output></label>
+    <input id="voice-pitch" type="range" min="0.5" max="1.5" step="0.05">
+    <label for="voice-volume"><span id="voice-volume-label"></span> <output id="voice-volume-out"></output></label>
+    <input id="voice-volume" type="range" min="0.1" max="1" step="0.05">
+    <button id="voice-test" type="button"></button>
+
+    <h3 id="lang-heading"></h3>
+    <label for="sel-speak" id="lbl-speak"></label>
+    <select id="sel-speak">
+      <option value="hi" lang="hi">हिन्दी</option>
+      <option value="te" lang="te">తెలుగు</option>
+      <option value="en">English</option>
+    </select>
+    <label for="sel-show" id="lbl-show"></label>
+    <select id="sel-show">
+      <option value="hi" lang="hi">हिन्दी</option>
+      <option value="te" lang="te">తెలుగు</option>
+      <option value="en">English</option>
+    </select>
+
+    <h3 id="ai-heading"></h3>
+    <label for="api-key" id="api-key-label"></label>
+    <input id="api-key" type="password" autocomplete="off" spellcheck="false">
+    <div class="settings-buttons">
+      <button id="api-key-save" type="button"></button>
+      <button id="api-key-clear" type="button"></button>
+    </div>
+    <p id="ai-mode" class="muted"></p>
+    <button id="settings-close" value="close"></button>
+  </form>
+</dialog>
+
+<script src="fakespeech.js"></script>
+<script src="i18n.js"></script>
+<script src="parser.js"></script>
+<script src="storage.js"></script>
+<script src="paperform.js"></script>
+<script src="ai.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

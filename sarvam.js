@@ -17,8 +17,23 @@
 // numbers are always spoken and heard by the device itself.
 // With ?fakesarvam the calls are answered by window.fakeSarvam (for tests.html).
 
+// The 11 languages Sarvam can hear, translate and speak (short code → Sarvam code).
+const SARVAM_LOCALES = {
+  hi: 'hi-IN', te: 'te-IN', en: 'en-IN', ta: 'ta-IN', kn: 'kn-IN', ml: 'ml-IN',
+  mr: 'mr-IN', bn: 'bn-IN', gu: 'gu-IN', pa: 'pa-IN', od: 'od-IN',
+};
+
 const SARVAM = {
   url: 'https://api.sarvam.ai/text-to-speech',
+  translateUrl: 'https://api.sarvam.ai/translate',
+  proxyTranslate: '/sarvam/translate',
+  translateModel: 'mayura:v1',     // all 11 languages, with a conversational style
+  transliterateUrl: 'https://api.sarvam.ai/transliterate',
+  proxyTransliterate: '/sarvam/transliterate',
+  visionUrl: 'https://api.sarvam.ai/v2/chat/completions',
+  proxyVision: '/sarvam/v2/chat/completions',
+  visionModel: 'gemma4',           // reads a form photo and lists its boxes
+  translateMaxChars: 1000,
   sttUrl: 'https://api.sarvam.ai/speech-to-text',
   proxyTts: '/sarvam/text-to-speech',
   proxyStt: '/sarvam/speech-to-text',
@@ -43,6 +58,11 @@ if (FAKE_SARVAM) {
     requests: [],     // every request body sent
     played: [],       // every text played with the Sarvam voice
     sttRequests: [],  // every speech-to-text request: { language_code, model, mode }
+    translateRequests: [],   // every translation request body
+    transliterateRequests: [],
+    readRequests: [],        // every form-reading request: { language }
+    readFail: null,          // set to an HTTP status to make reading fail
+    translateFail: null,     // set to an HTTP status to make translations fail
     fail: null,       // set to an HTTP status (e.g. 403) to make the next calls fail
     sttFail: null,    // the same, for speech to text
   };
@@ -132,7 +152,7 @@ function base64ToBytes(b64) {
 function sarvamAudio(text, lang, prefs) {
   const speaker = sarvamSpeakerFor(prefs);
   const pace = Math.min(2, Math.max(0.5, Number(prefs.rate) || 1));
-  const locale = { hi: 'hi-IN', te: 'te-IN', en: 'en-IN' }[lang] || 'en-IN';
+  const locale = SARVAM_LOCALES[lang] || 'en-IN';
   const body = {
     text: String(text).slice(0, SARVAM.maxChars),
     language_code: locale,
@@ -186,7 +206,7 @@ async function sarvamError(res) {
 
 // Transcribe one recorded answer. Returns { text, language }.
 async function sarvamTranscribe(blob, lang) {
-  const locale = { hi: 'hi-IN', te: 'te-IN', en: 'en-IN' }[lang] || 'unknown';
+  const locale = SARVAM_LOCALES[lang] || 'unknown';
   if (FAKE_SARVAM) {
     window.fakeSarvam.sttRequests.push({ language_code: locale, model: SARVAM.sttModel, mode: 'transcribe', text: blob.fakeText || '' });
     await new Promise((r) => setTimeout(r, 5));
@@ -205,6 +225,192 @@ async function sarvamTranscribe(blob, lang) {
   return { text: String(data.transcript || '').trim(), language: data.language_code || locale };
 }
 
+// ---------- Translation ----------
+
+// Translate one spoken or typed line. Returns the translated text.
+// style 'everyday': how people talk, with any English words ("bus stand") written in the
+// reader's own script so they can read them. style 'formal': traditional words throughout.
+async function sarvamTranslate(text, from, to, style = 'everyday') {
+  const body = {
+    input: String(text).slice(0, SARVAM.translateMaxChars),
+    source_language_code: SARVAM_LOCALES[from] || 'auto',
+    target_language_code: SARVAM_LOCALES[to] || 'en-IN',
+    model: SARVAM.translateModel,
+    mode: style === 'formal' ? 'formal' : 'modern-colloquial',
+    numerals_format: 'international',
+  };
+  if (style !== 'formal' && to !== 'en') body.output_script = 'spoken-form-in-native';
+  if (FAKE_SARVAM) {
+    window.fakeSarvam.translateRequests.push(body);
+    await new Promise((r) => setTimeout(r, 5));
+    if (window.fakeSarvam.translateFail) throw new SarvamError('Fake translate error', window.fakeSarvam.translateFail);
+    return '[' + body.target_language_code + '] ' + body.input;
+  }
+  const res = await sarvamPost(SARVAM.proxyTranslate, SARVAM.translateUrl, JSON.stringify(body), { 'content-type': 'application/json' });
+  if (!res.ok) throw await sarvamError(res);
+  const data = await res.json();
+  return String(data.translated_text || '').trim();
+}
+
+// ---------- Transliteration (writing a name in another script) ----------
+
+// "సీతా దేవి" → "Sita Devi". Sarvam does Indic ↔ English only, so Indic → Indic goes
+// through English letters.
+async function sarvamTransliterate(text, from, to) {
+  if (from === to) return text;
+  if (from !== 'en' && to !== 'en') return sarvamTransliterate(await sarvamTransliterate(text, from, 'en'), 'en', to);
+  const body = {
+    input: String(text).slice(0, 1000),
+    source_language_code: SARVAM_LOCALES[from] || 'auto',
+    target_language_code: SARVAM_LOCALES[to] || 'en-IN',
+    numerals_format: 'international',
+  };
+  if (FAKE_SARVAM) {
+    window.fakeSarvam.transliterateRequests.push(body);
+    await new Promise((r) => setTimeout(r, 5));
+    return '{' + body.target_language_code + '} ' + body.input;
+  }
+  const res = await sarvamPost(SARVAM.proxyTransliterate, SARVAM.transliterateUrl, JSON.stringify(body), { 'content-type': 'application/json' });
+  if (!res.ok) throw await sarvamError(res);
+  const data = await res.json();
+  return String(data.transliterated_text || '').trim();
+}
+
+// ---------- Reading a form photo ----------
+
+const FORM_TYPES = ['name', 'text', 'address', 'number', 'phone', 'date', 'choice', 'checkbox', 'aadhaar', 'pan', 'account', 'signature', 'photo'];
+
+function formReaderSchema() {
+  const S = { type: 'string' };
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['readable', 'title', 'title_user', 'form_language', 'fields'],
+    properties: {
+      readable: { type: 'boolean' },
+      title: S,
+      title_user: S,
+      form_language: { type: 'string', enum: Object.keys(SARVAM_LOCALES) },
+      fields: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'label', 'label_user', 'type', 'required', 'options', 'options_user', 'help_user', 'box'],
+          properties: {
+            id: S,
+            label: S,
+            label_user: S,
+            type: { type: 'string', enum: FORM_TYPES },
+            required: { type: 'boolean' },
+            options: { type: 'array', items: S },
+            options_user: { type: 'array', items: S },
+            help_user: S,
+            box: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['x', 'y', 'w', 'h'],
+              properties: { x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } },
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+function formReaderPrompt(langName) {
+  return [
+    'This is a photo of a paper form from India. List every box a person must fill in, in reading order.',
+    'For each box give: id (short, snake_case); label exactly as printed; label_user: the label in ' + langName + ', in simple everyday words;',
+    'type; required (true if marked * or "required"); options and options_user (' + langName + ') for choice boxes, else empty arrays;',
+    'help_user: ONE simple ' + langName + ' sentence explaining the box only if it uses a hard term (nominee, PAN, IFSC, KYC), else an empty string;',
+    'box: the empty writing area as fractions 0-1 of the image width and height (x, y = top-left corner, w, h).',
+    'Use type name for names of people, address for addresses, phone for phone or mobile numbers, date for dates,',
+    'aadhaar, pan or account for those numbers, signature and photo for signature and photograph boxes.',
+    'title as printed; title_user in ' + langName + '; form_language: the language the form is printed in.',
+    'Never copy handwriting or values already written on the form: labels only.',
+    'readable = false, with no fields, if the photo is too blurry, dark or cut off to read.',
+  ].join(' ');
+}
+
+const LANG_NAMES = { hi: 'Hindi', te: 'Telugu', en: 'English', ta: 'Tamil', kn: 'Kannada', ml: 'Malayalam', mr: 'Marathi', bn: 'Bengali', gu: 'Gujarati', pa: 'Punjabi', od: 'Odia' };
+
+// Read a form photo (a JPEG data URL). Returns the form in the app's shape:
+// { readable, title, title_local: { [lang]: …, en: … }, form_language, fields: [...] }.
+async function sarvamReadForm(imageDataUrl, lang) {
+  if (FAKE_SARVAM) {
+    window.fakeSarvam.readRequests.push({ language: lang });
+    await new Promise((r) => setTimeout(r, 5));
+    if (window.fakeSarvam.readFail) throw new SarvamError('Fake read error', window.fakeSarvam.readFail);
+    return window.fakeSarvam.form || null;   // null: the app uses its sample form
+  }
+  const body = {
+    model: SARVAM.visionModel,
+    temperature: 0.1,
+    max_tokens: 6000,
+    response_format: { type: 'json_schema', json_schema: { name: 'form_fields', strict: true, schema: formReaderSchema() } },
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'text', text: formReaderPrompt(LANG_NAMES[lang] || 'English') },
+        { type: 'image_url', image_url: { url: imageDataUrl } },
+      ],
+    }],
+  };
+  const res = await sarvamPost(SARVAM.proxyVision, SARVAM.visionUrl, JSON.stringify(body), { 'content-type': 'application/json' });
+  if (!res.ok) throw await sarvamError(res);
+  const data = await res.json();
+  const choice = data.choices && data.choices[0];
+  if (!choice || choice.finish_reason === 'length') throw new SarvamError('The form reader stopped early', 200, 'length');
+  const raw = JSON.parse(choice.message.content);
+  return normaliseReadForm(raw, lang);
+}
+
+// Check and tidy what the reader returned; keep only what the app can use.
+function normaliseReadForm(raw, lang) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.fields)) throw new SarvamError('Unexpected form reader reply', 200, 'bad_json');
+  const clamp = (n) => Math.min(1, Math.max(0, Number(n) || 0));
+  const seen = new Set();
+  const fields = [];
+  for (const f of raw.fields) {
+    if (!f || typeof f.label !== 'string' || !f.label.trim()) continue;
+    let id = String(f.id || '').replace(/[^a-z0-9_]/gi, '_').toLowerCase() || 'box';
+    while (seen.has(id)) id += '_2';
+    seen.add(id);
+    let type = FORM_TYPES.includes(f.type) ? f.type : 'text';
+    // A "number" box that is a phone or mobile number is checked as one.
+    if (type === 'number' && /mobile|phone|फ़ोन|फोन|मोबाइल|ఫోన్|మొబైల్/i.test(f.label)) type = 'phone';
+    const box = f.box && typeof f.box === 'object' ? { x: clamp(f.box.x), y: clamp(f.box.y), w: clamp(f.box.w), h: clamp(f.box.h) } : null;
+    const options = Array.isArray(f.options) ? f.options.map(String).filter(Boolean) : [];
+    const optionsUser = Array.isArray(f.options_user) ? f.options_user.map(String) : [];
+    fields.push({
+      id,
+      label: f.label.trim(),
+      label_local: { [lang]: String(f.label_user || f.label).trim(), en: f.label.trim() },
+      type,
+      required: Boolean(f.required),
+      confidence: 1,
+      options,
+      options_local: options.length ? { [lang]: options.map((o, k) => optionsUser[k] || o), en: options } : undefined,
+      help_local: f.help_user ? { [lang]: String(f.help_user) } : undefined,
+      box: box && box.w > 0 && box.h > 0 ? box : null,
+    });
+  }
+  return {
+    readable: Boolean(raw.readable) && fields.length > 0,
+    title: String(raw.title || '').trim(),
+    title_local: { [lang]: String(raw.title_user || raw.title || '').trim(), en: String(raw.title || '').trim() },
+    form_language: SARVAM_LOCALES[raw.form_language] ? raw.form_language : 'en',
+    fields,
+  };
+}
+
+window.sarvamTransliterate = sarvamTransliterate;
+window.sarvamReadForm = sarvamReadForm;
+window.normaliseReadForm = normaliseReadForm;
+window.SARVAM_LOCALES = SARVAM_LOCALES;
+window.sarvamTranslate = sarvamTranslate;
 window.SARVAM = SARVAM;
 window.sarvamProxy = sarvamProxy;
 window.sarvamProxyCheck = sarvamProxyCheck;

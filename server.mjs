@@ -1,4 +1,4 @@
-// VaaniForm local server: serves the app and forwards Sarvam AI calls, adding the key
+// VaaniForm — local server: serves the app and forwards Sarvam AI calls, adding the key
 // from .env so it never reaches the browser.
 //
 // Run: node --env-file=.env server.mjs        (start.command does this)
@@ -6,6 +6,9 @@
 //   GET  /sarvam/status          → { ready: true|false }   (never the key)
 //   POST /sarvam/text-to-speech  → https://api.sarvam.ai/text-to-speech  (JSON)
 //   POST /sarvam/speech-to-text  → https://api.sarvam.ai/speech-to-text  (multipart audio)
+//   POST /sarvam/translate       → https://api.sarvam.ai/translate       (JSON)
+//   POST /sarvam/transliterate   → https://api.sarvam.ai/transliterate   (JSON)
+//   POST /sarvam/v2/chat/completions → https://api.sarvam.ai/v2/chat/completions (gemma4 reads form photos)
 //
 // Safety: listens on 127.0.0.1 only; proxy calls are accepted only from the app's own
 // pages (same origin), so another website cannot spend the credits; dotfiles (.env),
@@ -21,11 +24,15 @@ const PORT = Number(process.env.PORT) || 8765;
 const HOST = '127.0.0.1';
 const KEY = process.env.SARVAM_API_KEY || '';
 const SARVAM = 'https://api.sarvam.ai';
-const MAX_BODY = 12 * 1024 * 1024;   // 30 s of audio is far below this
+const MAX_BODY = 25 * 1024 * 1024;   // a phone photo or a short PDF
 
+// Exact paths only: anything else is refused.
 const ROUTES = {
   '/sarvam/text-to-speech': '/text-to-speech',
   '/sarvam/speech-to-text': '/speech-to-text',
+  '/sarvam/translate': '/translate',
+  '/sarvam/transliterate': '/transliterate',
+  '/sarvam/v2/chat/completions': '/v2/chat/completions',   // gemma4: reads form photos
 };
 
 const TYPES = {
@@ -73,21 +80,18 @@ function readBody(req) {
   });
 }
 
-async function proxy(req, res, target) {
-  if (req.method !== 'POST') return send(res, 405, 'POST only');
+async function proxy(req, res, target, method = 'POST') {
+  if (req.method !== method) return send(res, 405, method + ' only');
   if (!fromOurPage(req)) return send(res, 403, 'Only VaaniForm pages may use this');
   if (!KEY) return sendJson(res, 503, { error: { code: 'no_key', message: 'SARVAM_API_KEY is not set in .env' } });
   let body;
-  try { body = await readBody(req); } catch (e) { return send(res, e.status || 400, 'Bad request body'); }
+  if (method === 'POST') {
+    try { body = await readBody(req); } catch (e) { return send(res, e.status || 400, 'Bad request body'); }
+  }
   try {
-    const upstream = await fetch(SARVAM + target, {
-      method: 'POST',
-      headers: {
-        'content-type': req.headers['content-type'] || 'application/json',
-        'api-subscription-key': KEY,
-      },
-      body,
-    });
+    const headers = { 'api-subscription-key': KEY };
+    if (method === 'POST') headers['content-type'] = req.headers['content-type'] || 'application/json';
+    const upstream = await fetch(SARVAM + target, { method, headers, body });
     const out = Buffer.from(await upstream.arrayBuffer());
     res.writeHead(upstream.status, {
       'content-type': upstream.headers.get('content-type') || 'application/json',

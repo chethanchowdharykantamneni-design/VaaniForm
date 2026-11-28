@@ -13,10 +13,19 @@ const MIC_STATES = {
   UNAVAILABLE: 'unavailable',
 };
 
+// Browser speech locales (Chrome writes Odia as or-IN; Sarvam uses od-IN).
 const VOICE_LOCALES = {
   hi: 'hi-IN',
   te: 'te-IN',
   en: 'en-IN',
+  ta: 'ta-IN',
+  kn: 'kn-IN',
+  ml: 'ml-IN',
+  mr: 'mr-IN',
+  bn: 'bn-IN',
+  gu: 'gu-IN',
+  pa: 'pa-IN',
+  od: 'or-IN',
 };
 
 // Some browsers do not remember a microphone "Allow" between recognition sessions:
@@ -491,7 +500,8 @@ class VoiceManager {
     const merged = mergeLines(lines);
     // Natural voice: ask Sarvam for every line at once (in parallel), then play them in
     // order. Private lines (Aadhaar, PAN, account numbers) never go to Sarvam.
-    const useSarvam = prefs.engine === 'sarvam' && typeof window.sarvamReady === 'function' && window.sarvamReady();
+    // 'auto' and 'sarvam' both use the natural voice when Sarvam is available.
+    const useSarvam = prefs.engine !== 'device' && typeof window.sarvamReady === 'function' && window.sarvamReady();
     const clips = merged.map((l) => (useSarvam && !l.private
       ? window.sarvamAudio(l.say, l.lang, prefs).catch((err) => { this.onTtsError(err); return null; })
       : null));
@@ -887,6 +897,15 @@ class VoiceManager {
     });
   }
 
+  // Stop listening now but keep what was said (the person tapped the mic again).
+  finishListening() {
+    const s = this._activeSession;
+    if (!s) return;
+    if (s.kind === 'sarvam') { s.finishNow(); return; }
+    if (s.keepAlive) { this._kaFinish(s); return; }
+    this._stopActive();
+  }
+
   // ---------- Sarvam speech to text: record one answer, then transcribe it ----------
 
   async _getStream() {
@@ -968,7 +987,12 @@ class VoiceManager {
           resolve({ status });
         }
       };
-      const session = { kind: 'sarvam', cancel: () => finish('cancelled') };
+      const session = {
+        kind: 'sarvam',
+        cancel: () => finish('cancelled'),
+        // Tap the mic again: stop now and use what was said so far.
+        finishNow: () => finish(heard || Date.now() - startedAt > 600 ? 'done' : 'nothing'),
+      };
       this._activeSession = session;
 
       // A simple voice detector: measure the room for a moment, then treat sound well
@@ -1032,7 +1056,7 @@ class VoiceManager {
         this._setListening(false, null);
         resolve(res);
       };
-      const session = { kind: 'sarvam', cancel: () => finish({ status: 'cancelled' }) };
+      const session = { kind: 'sarvam', cancel: () => finish({ status: 'cancelled' }), finishNow: () => {} };
       this._activeSession = session;
       this._setListening(true, lang);
       let timer = null;

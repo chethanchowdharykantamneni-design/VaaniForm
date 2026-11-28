@@ -3,15 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VaaniForm tests</title>
+  <title>VaaniForm translator tests</title>
   <style>
-    body {
-      margin: 0; padding: 16px; background: #fff; color: #111;
-      font-family: system-ui, -apple-system, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Telugu", sans-serif;
-      font-size: 18px;
-    }
+    body { margin: 0; padding: 16px; background: #fff; color: #111; font-family: system-ui, -apple-system, "Noto Sans", sans-serif; font-size: 18px; }
     h1 { font-size: 1.4rem; margin: 0 0 8px; }
-    h2 { font-size: 1.1rem; margin: 20px 0 8px; }
     #total { font-size: 1.3rem; font-weight: 700; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; background: #ddd; }
     #total.ok { background: #0a7a2f; color: #fff; }
     #total.bad { background: #b00020; color: #fff; }
@@ -25,26 +20,24 @@
   </style>
 </head>
 <body>
-  <h1>VaaniForm tests</h1>
+  <h1>VaaniForm translator tests</h1>
   <div id="total" role="status">Running…</div>
-  <h2>Parser</h2>
-  <ol id="unit"></ol>
-  <h2>Voice flows (scripted speech)</h2>
   <ol id="flows"></ol>
   <div id="frames"></div>
 
-  <script src="parser.js"></script>
   <script>
-    const show = (v) => JSON.stringify(v);
+    // The real app runs in an iframe with scripted speech (?fakespeech) and, in most
+    // tests, a scripted Sarvam (?fakesarvam): translations come back as "[ta-IN] text".
+    // Tests never use the real Sarvam proxy, so they cannot spend credits.
     let passed = 0;
     let total = 0;
+    const show = (v) => JSON.stringify(v);
 
-    function report(listId, name, ok, detail) {
+    function report(name, ok, detail) {
       total++;
       if (ok) passed++;
       const li = document.createElement('li');
       li.className = ok ? 'pass' : 'fail';
-      li.dataset.test = name;
       const n = document.createElement('div');
       n.className = 'name';
       n.textContent = (ok ? '✓ PASS  ' : '✗ FAIL  ') + name;
@@ -55,57 +48,12 @@
         d.textContent = detail;
         li.appendChild(d);
       }
-      document.getElementById(listId).appendChild(li);
+      document.getElementById('flows').appendChild(li);
     }
-
-    // ---------- Parser unit tests ----------
-
-    const digitsOf = (text) => () => parseSpokenNumber(text).digits;
-    const unit = [
-      ['"nine eight seven six" → 9876', digitsOf('nine eight seven six'), '9876'],
-      ['(b) "double nine four" → 994', digitsOf('double nine four'), '994'],
-      ['"triple zero five" → 0005', digitsOf('triple zero five'), '0005'],
-      ['"98765 43210" → 9876543210', digitsOf('98765 43210'), '9876543210'],
-      ['Devanagari digits "९८७६५" → 98765', digitsOf('९८७६५'), '98765'],
-      ['Telugu digits "౯౮౭౬౫" → 98765', digitsOf('౯౮౭౬౫'), '98765'],
-      ['Hindi "एक दो तीन चार" → 1234', digitsOf('एक दो तीन चार'), '1234'],
-      ['Telugu "ఒకటి రెండు మూడు నాలుగు" → 1234', digitsOf('ఒకటి రెండు మూడు నాలుగు'), '1234'],
-      ['Hindi "डबल नौ चार" → 994', digitsOf('डबल नौ चार'), '994'],
-      ['Telugu "డబుల్ తొమ్మిది నాలుగు" → 994', digitsOf('డబుల్ తొమ్మిది నాలుగు'), '994'],
-      ['"mera number nine eight सात హై" → 987, fillers ignored', () => parseSpokenNumber('mera number nine eight सात హై'), { digits: '987', ignored: [] }],
-      ['Mixed "nine आठ ఏడు" → 987', digitsOf('nine आठ ఏడు'), '987'],
-      ['"mera consumer number nine eight" → 98', () => parseSpokenNumber('mera consumer number nine eight'), { digits: '98', ignored: [] }],
-      ['"double" alone → empty digits', digitsOf('double'), ''],
-      ['"nine banana eight" never guesses a digit', () => parseSpokenNumber('nine banana eight'), { digits: '98', ignored: ['banana'] }],
-      ['(c) validateConsumerNumber("987654321") (9 digits) → false', () => validateConsumerNumber('987654321'), false],
-      ['validateConsumerNumber("9876543210") → true', () => validateConsumerNumber('9876543210'), true],
-      ['validateMobile("5876543210") → false', () => validateMobile('5876543210'), false],
-      ['validateMobile("9876543210") → true', () => validateMobile('9876543210'), true],
-      ['parseSpokenDate("15 August 1960") → 15/08/1960', () => parseSpokenDate('15 August 1960'), '15/08/1960'],
-      ['parseSpokenDate("15 अगस्त 1960") → 15/08/1960', () => parseSpokenDate('15 अगस्त 1960'), '15/08/1960'],
-      ['parseSpokenDate("one five zero eight one nine six zero") → 15/08/1960', () => parseSpokenDate('one five zero eight one nine six zero'), '15/08/1960'],
-      ['parseSpokenDate("31 February 1960") → null', () => parseSpokenDate('31 February 1960'), null],
-      ['parseSpellItem("B for ball") → B', () => parseSpellItem('B for ball', 'letters'), 'B'],
-      ['parseSpellItem("double you") → W', () => parseSpellItem('double you', 'letters'), 'W'],
-      ['parseSpellItem("seven", digits) → 7', () => parseSpellItem('seven', 'digits'), '7'],
-      ['parseSpellItem("सात", digits) → 7', () => parseSpellItem('सात', 'digits'), '7'],
-      ['parseLettersAndDigits("abcde 1234 f") → ABCDE1234F', () => parseLettersAndDigits('abcde 1234 f'), 'ABCDE1234F'],
-      ['validatePan("ABCDE1234F") → true', () => validatePan('ABCDE1234F'), true],
-      ['Grouped English "ninety eight twenty five" → 9825', digitsOf('ninety eight twenty five'), '9825'],
-      ['Grouped Telugu "నలభై ఐదు" → 45', digitsOf('నలభై ఐదు'), '45'],
-      ['Grouped Hindi "पचास दस" → 5010', digitsOf('पचास दस'), '5010'],
-    ];
-    for (const [name, run, expected] of unit) {
-      let actual;
-      try { actual = run(); } catch (err) { actual = 'Error: ' + err.message; }
-      report('unit', name, show(actual) === show(expected), 'expected ' + show(expected) + ', actual ' + show(actual));
-    }
-
-    // ---------- Flow tests: the real app in an iframe with scripted speech ----------
 
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-    async function waitFor(cond, what, timeout = 15000) {
+    async function waitFor(cond, what, timeout = 10000) {
       const start = Date.now();
       while (Date.now() - start < timeout) {
         try { if (cond()) return; } catch (e) { /* not ready */ }
@@ -118,617 +66,439 @@
       Object.keys(localStorage).filter((k) => k.startsWith('vaaniform-test.')).forEach((k) => localStorage.removeItem(k));
     }
 
-    async function openApp(extra = '') {
+    async function openApp(extra) {
       clearTestStorage();
       const frame = document.createElement('iframe');
-      // Most flows check what is said aloud, so they turn the voice on; the default is silent.
-      frame.src = 'index.html?fakespeech&store=test&silence=250&idle=150&fp=40' + (extra.includes('voice=') ? '' : '&voice=on') + extra;
+      frame.src = 'index.html?fakespeech&store=test&silence=250&idle=150' + extra;
       document.getElementById('frames').appendChild(frame);
       await new Promise((r) => { frame.onload = r; });
       const w = frame.contentWindow;
+      await sleep(30);
       return { frame, w, doc: w.document, fake: w.fakeSpeech, VF: w.VF, say: (...items) => w.fakeSpeech.queue.push(...items) };
     }
 
-    const spokenText = (app) => app.fake.spoken.join('\n');
+    const $$ = (app, sel) => app.doc.querySelector(sel);
+    const $all = (app, sel) => [...app.doc.querySelectorAll(sel)];
     const visible = (el) => el && !el.closest('[hidden]') && el.offsetParent !== null;
+    const messages = (app) => $all(app, '#chat .msg');
+
+    // Welcome → Home → choose languages → conversation.
+    async function startTalk(app, a = 'hi', b = 'ta') {
+      $$(app, '#btn-get-started').click();
+      $$(app, '#btn-home-translate').click();
+      await waitFor(() => visible($$(app, '#pick-a [data-lang="' + a + '"]')), 'the language grid');
+      // Pick B first (opening its list), then A, which opens B's list again: pick B once more
+      // so a pair like A=hi, B=ta works even when B's first choice clashed with A's old one.
+      $$(app, '#head-b').click();
+      $$(app, '#pick-b [data-lang="' + b + '"]').click();
+      $$(app, '#head-a').click();
+      $$(app, '#pick-a [data-lang="' + a + '"]').click();
+      $$(app, '#pick-b [data-lang="' + b + '"]').click();
+      $$(app, '#btn-start').click();
+      await waitFor(() => visible($$(app, '#mic-a')), 'the conversation screen');
+    }
 
     const flows = [];
-    const flow = (name, fn, extra = '') => flows.push({ name, fn, extra });
-    const $$ = (app, sel) => app.doc.querySelector(sel);
-    // Welcome screen → language screen (which listens for the language).
-    const start = (app) => $$(app, '#btn-get-started').click();
-    const typeAndSend = (app, text) => {
-      $$(app, '#text-input').value = text;
-      $$(app, '#type-form').requestSubmit();
-    };
+    // Default: scripted Sarvam on, voice on (so tests can check what is spoken).
+    const flow = (name, fn, extra = '&fakesarvam&voice=on') => flows.push({ name, fn, extra });
 
-    flow('welcome screen comes first, with one primary action', async (app) => {
+    flow('welcome first, then 11 languages for each person', async (app) => {
       const problems = [];
-      if (app.VF.state.screen !== 'welcome') problems.push('screen ' + app.VF.state.screen);
       if (!visible($$(app, '#btn-get-started'))) problems.push('no Get Started');
-      if (!$$(app, '#s-welcome h1').textContent.includes('Forms made easy. Just speak.')) problems.push('heading');
-      if (visible($$(app, '#dock'))) problems.push('mic shown on welcome');
-      if (!$$(app, '.welcome-art title').textContent) problems.push('illustration has no text alternative');
-      start(app);
-      await waitFor(() => app.VF.state.screen === 'language' && visible($$(app, '.lang-pick[data-lang="te"]')), 'language cards');
+      if (visible($$(app, '#dock'))) problems.push('microphones shown on welcome');
+      $$(app, '#btn-get-started').click();
+      if (!visible($$(app, '#btn-home-form')) || !visible($$(app, '#btn-home-translate'))) problems.push('home does not offer both');
+      $$(app, '#btn-home-translate').click();
+      await waitFor(() => visible($$(app, '#pick-a')), 'setup');
+      const a = $all(app, '#pick-a .lang-option').map((b) => b.dataset.lang);
+      $$(app, '#head-b').click();
+      if (!visible($$(app, '#pick-b')) || visible($$(app, '#pick-a'))) problems.push('lists do not open one at a time');
+      const b = $all(app, '#pick-b .lang-option').map((b) => b.dataset.lang);
+      const want = ['hi', 'en', 'te', 'ta', 'kn', 'ml', 'mr', 'bn', 'gu', 'pa', 'od'];
+      if (show(a) !== show(want) || show(b) !== show(want)) problems.push('languages: ' + show(a));
+      // The default pair is Hindi and English; English is taken on side A's list for B.
+      if ($$(app, '#pick-b [data-lang="hi"]').getAttribute('aria-disabled') !== 'true') problems.push('same language allowed twice');
+      $$(app, '#btn-swap-setup').click();
+      if ($$(app, '#pick-a [aria-checked="true"]').dataset.lang !== 'en') problems.push('swap did not swap');
+      if (!$$(app, '#current-a').textContent.startsWith('English')) problems.push('summary: ' + $$(app, '#current-a').textContent);
       return problems;
     });
 
-    flow('(a) Hindi flow completes by voice only', async (app) => {
-      app.say(
-        'हिंदी',
-        'मेरा बिजली का बिल भरना है',
-        'मेरा नाम राम कुमार है', 'हाँ',
-        'एक दो तीन चार पांच छह सात आठ नौ शून्य', 'हाँ',
-        'नौ आठ सात छह पांच चार तीन दो एक शून्य', 'हाँ',
-        'नहीं',          // no saved login
-        'हाँ',           // shall I pay?
-        'हाँ',           // continue after "Payment Successful"
-        'हाँ',           // save for next time?
-      );
-      start(app);
-      await waitFor(() => app.VF.state.bill.paid && app.VF.state.spec.id === 'greet', 'back home after saving');
-      const s = app.VF.state;
-      const saved = app.w.getSavedDetails();
+    flow('person A speaks Hindi: heard, translated into Tamil, spoken in Tamil', async (app) => {
+      await startTalk(app, 'hi', 'ta');
       const problems = [];
-      if (s.lang !== 'hi') problems.push('lang ' + s.lang);
-      if (s.bill.name !== 'Ram Kumar') problems.push('name ' + s.bill.name);
-      if (s.bill.consumer !== '1234567890') problems.push('consumer ' + s.bill.consumer);
-      if (s.bill.mobile !== '9876543210') problems.push('mobile ' + s.bill.mobile);
-      if (!saved.name || saved.name.value !== 'Ram Kumar') problems.push('saved ' + JSON.stringify(saved));
-      if (!spokenText(app).includes('भुगतान हो गया (डेमो)')) problems.push('no payment line');
-      if (app.fake.heardLangs.some((l) => l !== 'hi-IN')) problems.push('listened in ' + app.fake.heardLangs.join(','));
-      if ($$(app, '#rv-consumer').textContent !== '12345 67890') problems.push('review card: ' + $$(app, '#rv-consumer').textContent);
+      if ($$(app, '#lang-a').textContent !== 'हिन्दी' || $$(app, '#lang-b').textContent !== 'தமிழ்') problems.push('mic labels');
+      app.say('नमस्ते, आप कैसे हैं?');
+      $$(app, '#mic-a').click();
+      await waitFor(() => messages(app).length === 1 && !$$(app, '#chat .msg-tr.pending'), 'the translation');
+      const m = messages(app)[0];
+      if (!m.classList.contains('from-a')) problems.push('not from A');
+      if (m.querySelector('.orig').textContent !== 'नमस्ते, आप कैसे हैं?') problems.push('original: ' + m.querySelector('.orig').textContent);
+      if (m.querySelector('.msg-tr').textContent !== '[ta-IN] नमस्ते, आप कैसे हैं?') problems.push('translation: ' + m.querySelector('.msg-tr').textContent);
+      const fs = app.w.fakeSarvam;
+      const tr = fs.translateRequests[0];
+      if (!tr || tr.source_language_code !== 'hi-IN' || tr.target_language_code !== 'ta-IN' || tr.model !== 'mayura:v1') problems.push('translate request: ' + show(tr));
+      if (tr && (tr.mode !== 'modern-colloquial' || tr.output_script !== 'spoken-form-in-native')) problems.push('everyday style not used: ' + show(tr));
+      if (!fs.sttRequests.length || fs.sttRequests[0].language_code !== 'hi-IN') problems.push('stt request: ' + show(fs.sttRequests[0]));
+      await waitFor(() => fs.played.length > 0, 'the translation spoken');
+      const tts = fs.requests[fs.requests.length - 1];
+      if (tts.language_code !== 'ta-IN' || tts.text !== '[ta-IN] नमस्ते, आप कैसे हैं?') problems.push('spoken: ' + show(tts));
       return problems;
     });
 
-    flow('(c) a 9-digit consumer number is rejected', async (app) => {
-      app.say('english', 'pay my electricity bill', 'Ravi', 'yes', 'nine eight seven six five four three two one');
-      start(app);
-      await waitFor(() => spokenText(app).includes('I heard 9 digits. A consumer number has 10. Please say it again.'), 'the 9-digit message');
+    flow('person B answers in Tamil: translated into Hindi', async (app) => {
+      await startTalk(app, 'hi', 'ta');
+      app.say('நான் நலமாக இருக்கிறேன்');
+      $$(app, '#mic-b').click();
+      await waitFor(() => messages(app).length === 1 && !$$(app, '#chat .msg-tr.pending'), 'the translation');
+      const m = messages(app)[0];
+      const tr = app.w.fakeSarvam.translateRequests[0];
       const problems = [];
-      if (app.VF.state.bill.consumer !== '') problems.push('consumer was accepted: ' + app.VF.state.bill.consumer);
-      const fb = $$(app, '#s-stage .q-feedback.error');
-      if (!fb || !fb.textContent.includes('I heard 9 digits')) problems.push('error not shown on screen');
-      if ($$(app, '#progress-label').textContent !== 'Step 2 of 7') problems.push('progress: ' + $$(app, '#progress-label').textContent);
+      if (!m.classList.contains('from-b')) problems.push('not from B');
+      if (tr.source_language_code !== 'ta-IN' || tr.target_language_code !== 'hi-IN') problems.push('direction: ' + show(tr));
       return problems;
     });
 
-    flow('(d) three silent tries switch to the keypad', async (app) => {
-      app.say('english', 'electricity bill', 'Ravi', 'yes', null, null, null);
-      start(app);
-      await waitFor(() => visible($$(app, '#fallback-keypad')), 'the keypad');
+    flow('voice off by default: nothing spoken until Listen is tapped', async (app) => {
+      await startTalk(app, 'en', 'te');
+      app.say('Where is the bus stand?');
+      $$(app, '#mic-a').click();
+      await waitFor(() => messages(app).length === 1 && $$(app, '#chat .play'), 'the translation');
+      await sleep(100);
+      const fs = app.w.fakeSarvam;
       const problems = [];
-      if ((spokenText(app).match(/I could not hear you/g) || []).length !== 3) problems.push('expected 3 "could not hear" lines');
-      for (const k of '9876543210') $$(app, '#keypad [data-key="' + k + '"]').click();
-      $$(app, '#key-done').click();
-      await waitFor(() => app.VF.state.kind === 'confirm' && app.VF.state.bill.consumer === '9876543210', 'typed number to be read back');
-      if ($$(app, '#answer-value').textContent !== '98765 43210') problems.push('answer card: ' + $$(app, '#answer-value').textContent);
-      if ($$(app, '#s-stage [data-answer="yes"]').textContent !== 'Yes, that’s correct') problems.push('yes button label');
+      if (fs.requests.length || app.fake.spoken.length) problems.push('spoke without being asked');
+      if (!$$(app, '#btn-sound').textContent.includes('Voice: Off')) problems.push('sound button: ' + $$(app, '#btn-sound').textContent);
+      $$(app, '#chat .play').click();
+      await waitFor(() => fs.played.length === 1, 'Listen to play it');
+      if (fs.requests[0].language_code !== 'te-IN') problems.push('played in ' + fs.requests[0].language_code);
+      return problems;
+    }, '&fakesarvam&voice=off');
+
+    flow('silence: "could not hear", nothing translated', async (app) => {
+      await startTalk(app);
+      app.say(null);
+      $$(app, '#mic-a').click();
+      await waitFor(() => $$(app, '#status-a').classList.contains('error'), 'the error');
+      const problems = [];
+      // Person A speaks Hindi, so the app's own text is in Hindi.
+      if (!$$(app, '#status-a').textContent.includes('कुछ सुनाई नहीं दिया')) problems.push('status: ' + $$(app, '#status-a').textContent);
+      if (messages(app).length) problems.push('a message was added');
+      if (app.w.fakeSarvam.translateRequests.length) problems.push('translated silence');
       return problems;
     });
 
-    flow('(d) three silent tries at the name: type in the text box', async (app) => {
-      app.say('english', 'electricity bill', null, null, null);
-      start(app);
-      await waitFor(() => app.VF.state.fallbackShown && visible($$(app, '#type-form')), 'the text box');
-      typeAndSend(app, 'Ravi Kumar');
-      await waitFor(() => app.VF.state.bill.name === 'Ravi Kumar', 'typed name');
+    flow('typing instead of speaking', async (app) => {
+      await startTalk(app, 'hi', 'ta');
+      $$(app, '.side-b .side-type').click();
+      await waitFor(() => visible($$(app, '#type-box')), 'the type box');
+      const problems = [];
+      if (!$$(app, '#type-label').textContent.includes('தமிழ்')) problems.push('label: ' + $$(app, '#type-label').textContent);
+      $$(app, '#type-input').value = 'நன்றி';
+      $$(app, '#type-box').requestSubmit();
+      await waitFor(() => messages(app).length === 1 && !$$(app, '#chat .msg-tr.pending'), 'the translation');
+      if (!messages(app)[0].classList.contains('from-b')) problems.push('not from B');
+      if (visible($$(app, '#type-box'))) problems.push('type box still open');
+      return problems;
+    });
+
+    flow('translation fails: message says so, Try again works', async (app) => {
+      await startTalk(app);
+      app.w.fakeSarvam.translateFail = 500;
+      app.say('पानी कहाँ है?');
+      $$(app, '#mic-a').click();
+      await waitFor(() => $$(app, '#chat .msg-tr.failed'), 'the failure');
+      app.w.fakeSarvam.translateFail = null;
+      $$(app, '#chat .retry').click();
+      await waitFor(() => $$(app, '#chat .msg-tr') && $$(app, '#chat .msg-tr').textContent === '[ta-IN] पानी कहाँ है?', 'the retried translation');
       return [];
     });
 
-    flow('(e) the password is never spoken, shown or stored in plain text', async (app) => {
-      const secret = 'S3cret!pw';
-      await app.w.saveLogin({ key: 'home', username: 'ravi.home', password: secret });
-      app.say('english', 'bill', 'Ravi', 'yes',
-        'nine eight seven six five four three two one zero', 'yes',
-        'nine eight seven six five four three two one zero', 'yes',
-        'home');
-      start(app);
-      await waitFor(() => app.VF.state.kind === 'tap', 'the Confirm button');
-      $$(app, '#btn-fingerprint').click();
-      await waitFor(() => app.VF.state.bill.login && app.VF.state.spec.field === 'review', 'login filled and bill review');
-      const problems = [];
-      const dots = $$(app, '#lf-dots').textContent;
-      if (dots !== '●'.repeat(secret.length)) problems.push('dots: ' + dots);
-      if (spokenText(app).includes(secret)) problems.push('spoken');
-      if (app.doc.documentElement.outerHTML.includes(secret)) problems.push('in the page');
-      if ([...app.doc.querySelectorAll('input')].some((i) => i.value.includes(secret))) problems.push('in an input');
-      if (Object.keys(localStorage).some((k) => (localStorage.getItem(k) || '').includes(secret))) problems.push('in localStorage');
-      if (JSON.stringify(app.VF.state).includes(secret)) problems.push('in app state');
-      if (!$$(app, '#s-review .privacy') && !$$(app, '#s-tap .privacy')) problems.push('no privacy message');
-      return problems;
-    });
-
-    flow('(f) a paper-form photo gives a field list, asked one by one (no AI)', async (app) => {
-      app.say('english', 'fill a paper form', 'sample', 'yes', 'yes', 'for me',
-        'Sita Devi', 'yes',
-        'yes', 'Rama Rao', 'yes',              // "Is this box father's or spouse's name?" then the answer
-        '15 August 1960', 'yes',
-        'female',
-        '9876543210', 'yes',
-        '2345 6789 0123', 'yes',
-        'skip',                                // PAN (optional)
-        '12 Gandhi Road Vijayawada', 'yes',
-        'skip');                               // nominee (optional)
-      start(app);
-      await waitFor(() => app.VF.state.spec.field === 'full_name', 'the first question', 20000);
-      const problems = [];
-      if ($$(app, '#progress-label').textContent !== 'Question 1 of 9') problems.push('progress: ' + $$(app, '#progress-label').textContent);
-      await waitFor(() => app.VF.state.spec.id === 'complete', 'the completed form', 25000);
-      const p = app.VF.state.paper;
-      const expectedOrder = ['full_name', 'relative_name', 'dob', 'gender', 'mobile', 'aadhaar', 'pan', 'address', 'nominee'];
-      if (show(p.asked) !== show(expectedOrder)) problems.push('asked ' + show(p.asked));
-      const spoken = spokenText(app);
-      const questions = ['Please say the full name.', "Is this box father's or spouse's name?", 'Please say the date of birth.',
-        'Choose the gender', 'Please say the mobile number.', 'Please say the Aadhaar number.', 'Please say the PAN.',
-        'Please say the address.', 'Please say the nominee name.', 'This box is for the signature.', 'This box is for a photo.'];
-      let at = 0;
-      for (const q of questions) {
-        const i = spoken.indexOf(q, at);
-        if (i < 0) { problems.push('not asked in order: ' + q); break; }
-        at = i;
-      }
-      if (!spoken.includes('I think this is a Savings Bank Account Opening Form. Is that right?')) problems.push('form name not confirmed');
-      if (!spoken.includes('A nominee is the person')) problems.push('nominee not explained');
-      if (p.answers.dob !== '15/08/1960') problems.push('dob ' + p.answers.dob);
-      if (p.answers.gender !== 'Female') problems.push('gender ' + p.answers.gender);
-      if (p.answers.aadhaar !== '234567890123') problems.push('aadhaar ' + p.answers.aadhaar);
-      if (p.answers.signature !== '' || p.answers.photo !== '') problems.push('signature/photo not blank');
-      if (p.answers.pan !== '' || p.answers.nominee !== '') problems.push('skipped boxes not blank');
-      const aadhaarTag = $$(app, '.overlay-answer[data-field="aadhaar"]');
-      if (!aadhaarTag || aadhaarTag.textContent !== 'XXXX XXXX 0123') problems.push('aadhaar overlay: ' + (aadhaarTag && aadhaarTag.textContent));
-      const html = app.doc.documentElement.outerHTML;
-      if (html.includes('234567890123') || html.includes('2345 6789 0123')) problems.push('full aadhaar shown in the page');
-      if (!visible($$(app, '#s-complete .sign-note'))) problems.push('no "sign it yourself" note');
-      app.w.open = () => null;   // Preview opens a tab: not in a test
-      $$(app, '#s-complete [data-option="download"]').click();
-      if (!(p.pdfSize > 1000)) problems.push('pdf size ' + p.pdfSize);
-      app.say('done');
-      await waitFor(() => app.VF.state.spec.id === 'greet', 'back home');
-      if (app.VF.state.paper !== null) problems.push('photo state not cleared');
-      if ($$(app, '#detected-preview img')) problems.push('photo still on the page');
-      if ($$(app, '#overlay-wrap canvas')) problems.push('filled form still on the page');
-      if (!spokenText(app).includes('The photo is deleted.')) problems.push('no deletion message');
-      return problems;
-    });
-
-    flow('reading language large, spoken language small', async (app) => {
-      const sel = $$(app, '#sel-show');
-      sel.value = 'en';
-      sel.dispatchEvent(new Event('change'));
-      app.say('हिंदी', 'बिजली का बिल', 'मदद');
-      start(app);
-      await waitFor(() => app.VF.state.spec.field === 'name' && (spokenText(app).match(/आपका नाम क्या है\?/g) || []).length >= 2, 'help at the name question');
-      await waitFor(() => !$$(app, '#transcript-main').textContent.endsWith('…'), 'the translation');
-      const problems = [];
-      const q = $$(app, '#s-stage .q-main');
-      const qo = $$(app, '#s-stage .q-orig');
-      if (!q || q.textContent !== 'What is your name?') problems.push('question: ' + (q && q.textContent));
-      if (!qo || !qo.textContent.includes('आपका नाम क्या है?')) problems.push('no small Hindi line');
-      if ($$(app, '#transcript-main').textContent !== '[en] मदद') problems.push('transcript: ' + $$(app, '#transcript-main').textContent);
-      if ($$(app, '#transcript-orig').textContent !== '🎤 मदद') problems.push('original: ' + $$(app, '#transcript-orig').textContent);
-      return problems;
-    }, '&fakeai');
-
-    flow('AI fills the form by conversation; Aadhaar stays on the phone', async (app) => {
-      const fa = app.w.fakeAI;
-      const turn = (o) => Object.assign({ user_message_display: '', updates: [], skipped: [], awaiting_field_id: '', quick_replies: [], done: false }, o);
-      fa.formTurns.push(
-        turn({ reply_spoken: 'What is your full name?', reply_display: 'What is your full name?', awaiting_field_id: 'full_name' }),
-        turn({ reply_spoken: 'Thank you. And your date of birth?', reply_display: 'Thank you. And your date of birth?', awaiting_field_id: 'dob',
-          updates: [{ field_id: 'full_name', value: 'Sita Devi' }, { field_id: 'dob', value: '31/02/1960' }, { field_id: 'signature', value: 'Sita' }] }),
-        turn({ reply_spoken: 'Please say your date of birth again.', reply_display: 'Please say your date of birth again.', awaiting_field_id: 'dob' }),
-        turn({ reply_spoken: 'Now your Aadhaar number, please.', reply_display: 'Now your Aadhaar number, please.', awaiting_field_id: 'aadhaar',
-          updates: [{ field_id: 'dob', value: '15/08/1960' }] }),
-        turn({ reply_spoken: 'The form is ready.', reply_display: 'The form is ready.', done: true }),
-      );
-      app.say('english', 'fill a paper form', 'sample', 'yes', 'yes', 'for me',
-        'Sita Devi', '15 August 1960', '2345 6789 0123', 'yes');
-      start(app);
-      await waitFor(() => app.VF.state.spec.id === 'complete', 'the filled form', 20000);
-      const p = app.VF.state.paper;
-      const problems = [];
-      if (p.answers.full_name !== 'Sita Devi') problems.push('name ' + p.answers.full_name);
-      if (p.answers.dob !== '15/08/1960') problems.push('dob ' + p.answers.dob);
-      if (p.answers.aadhaar !== '234567890123') problems.push('aadhaar ' + p.answers.aadhaar);
-      if (p.answers.signature) problems.push('signature was filled');
-      const turns = fa.requests.filter((r) => r.kind === 'formTurn');
-      if (turns.length !== 5) problems.push('turns ' + turns.length);
-      else {
-        if (!turns[2].payload.app_notes.some((n) => n.startsWith('dob:'))) problems.push('bad date not sent back as a note');
-        if (!turns[2].payload.app_notes.some((n) => n.startsWith('signature:'))) problems.push('signature not refused');
-        if (!turns[4].payload.app_notes.some((n) => n.startsWith('aadhaar was filled on the phone'))) problems.push('no aadhaar note');
-        if (turns[1].payload.latest_message !== 'Sita Devi') problems.push('user words not sent');
-      }
-      const sent = JSON.stringify(fa.requests);
-      if (/2345\s*6789\s*0123|234567890123|0123/.test(sent)) problems.push('Aadhaar digits were sent to the AI');
-      if (!spokenText(app).includes('Now your Aadhaar number, please.')) problems.push('AI question not spoken');
-      return problems;
-    }, '&fakeai');
-
-    flow('"no" to a number re-asks only the wrong part', async (app) => {
-      app.say('english', 'bill', 'Ravi', 'yes', 'one two three four five six seven eight nine zero', 'no', 'first', 'five four three two one');
-      start(app);
-      await waitFor(() => app.VF.state.kind === 'confirm' && app.VF.state.bill.consumer === '5432167890', 'the corrected number');
+    flow('refused key: says to check SARVAM_API_KEY', async (app) => {
+      await startTalk(app);
+      app.w.fakeSarvam.translateFail = 403;
+      app.say('नमस्ते');
+      $$(app, '#mic-a').click();
+      await waitFor(() => $$(app, '#notice-text').textContent.includes('SARVAM_API_KEY'), 'the notice');
       return [];
     });
 
-    flow('low confidence asks "Did you say …?" first', async (app) => {
-      app.say('english', 'bill', { text: 'Ravi', confidence: 0.4 });
-      start(app);
-      await waitFor(() => spokenText(app).includes('Did you say Ravi?'), '"Did you say Ravi?"');
-      return [];
-    });
-
-    flow('commands: repeat, go back, help', async (app) => {
-      app.say('english', 'bill', 'repeat', 'help', 'go back');
-      start(app);
-      await waitFor(() => app.VF.state.spec.id === 'greet' && (spokenText(app).match(/What would you like to do\?/g) || []).length === 2, 'back home');
-      const spoken = spokenText(app);
+    flow('without Sarvam: talk screen says how to set it up', async (app) => {
+      await startTalk(app);
+      await waitFor(() => $$(app, '#notice-text').textContent.includes('start.command'), 'the setup notice');
+      app.say('नमस्ते');
+      $$(app, '#mic-a').click();
+      await waitFor(() => $$(app, '#chat .msg-tr.failed'), 'a failed message');
       const problems = [];
-      if ((spoken.match(/What is your name\?/g) || []).length < 3) problems.push('name not repeated');
-      if (!spoken.includes('You can say: repeat, go back')) problems.push('no help');
+      if (app.fake.listens < 1) problems.push('browser recognition not used');
+      if (!$$(app, '#chat .msg-tr.failed').textContent.includes('start.command')) problems.push('reason: ' + $$(app, '#chat .msg-tr.failed').textContent);
       return problems;
-    });
+    }, '&voice=on');
 
-    flow('saved details come back under "my name", and can be deleted', async (app) => {
-      app.w.saveDetails({ name: 'Ravi Kumar', consumer: '1234567890' });
-      app.say('english', 'bill', 'my name', 'yes', 'my consumer number');
-      start(app);
-      await waitFor(() => app.VF.state.bill.consumer === '1234567890' && app.VF.state.kind === 'confirm', 'saved consumer number');
-      const problems = app.VF.state.bill.name === 'Ravi Kumar' ? [] : ['name ' + app.VF.state.bill.name];
-      app.VF.runCommand('back');
-      app.VF.runCommand('back');
-      app.VF.runCommand('back');
-      await waitFor(() => app.VF.state.spec.id === 'greet', 'home');
-      $$(app, '#btn-saved').click();
-      await waitFor(() => app.VF.state.screen === 'saved' && app.doc.querySelectorAll('#saved-list .save-card').length === 2, 'saved list');
-      app.doc.querySelector('#saved-list .btn-danger').click();
-      if (Object.keys(app.w.getSavedDetails()).length !== 1) problems.push('delete did not work');
-      return problems;
-    });
-
-    flow('spell mode echoes each letter', async (app) => {
-      app.say('english', 'bill', 'spell', 'R', 'A', 'M', 'U', 'done');
-      start(app);
-      await waitFor(() => app.VF.state.bill.name === 'Ramu', 'spelled name');
-      return [];
-    });
-
-    flow('Upload Form on the home screen, then the sample form', async (app) => {
-      app.say('english');
-      start(app);
-      await waitFor(() => app.VF.state.spec.id === 'greet', 'the home screen');
-      $$(app, '#s-home [data-option="paper"]').click();
-      await waitFor(() => app.VF.state.screen === 'upload', 'the upload screen');
+    flow('swap: the next message goes the other way', async (app) => {
+      await startTalk(app, 'hi', 'ta');
+      $$(app, '#btn-swap').click();
       const problems = [];
-      if (!visible($$(app, '#file-camera').closest('label'))) problems.push('no Take a Photo');
-      $$(app, '#s-upload [data-option="sample"]').click();
-      await waitFor(() => spokenText(app).includes('In demo mode I read this photo on this phone'), 'the consent question');
-      if (!$$(app, '#detected-preview img')) problems.push('no preview of the form');
+      if ($$(app, '#lang-a').textContent !== 'தமிழ்') problems.push('A is ' + $$(app, '#lang-a').textContent);
+      app.say('வணக்கம்');
+      $$(app, '#mic-a').click();
+      await waitFor(() => app.w.fakeSarvam.translateRequests.length === 1, 'the translation');
+      const tr = app.w.fakeSarvam.translateRequests[0];
+      if (tr.source_language_code !== 'ta-IN' || tr.target_language_code !== 'hi-IN') problems.push('direction: ' + show(tr));
       return problems;
     });
 
-    flow('silent by default: nothing read aloud, mic still listens', async (app) => {
-      app.say('english', 'electricity bill');
-      start(app);
-      await waitFor(() => app.VF.state.spec.field === 'name' && app.VF.state.listening, 'listening for the name');
-      const problems = [];
-      if (app.fake.spoken.length) problems.push('spoke: ' + app.fake.spoken.join(' / '));
-      if ($$(app, '#s-stage .q-main').textContent !== 'What is your name?') problems.push('question not shown');
-      const sound = $$(app, '#btn-sound');
-      if (sound.getAttribute('aria-pressed') !== 'false' || !sound.textContent.includes('Voice: Off')) problems.push('sound button: ' + sound.textContent);
-      $$(app, '#s-stage .q-listen').click();
-      await waitFor(() => app.fake.spoken.join(' ').includes('What is your name?'), 'Listen to speak the question');
-      sound.click();
-      if (!app.w.getVoicePrefs().on) problems.push('voice-on not saved');
-      const before = app.fake.spoken.length;
-      app.say('Ravi');
-      await waitFor(() => app.fake.spoken.length > before, 'the confirm question to be spoken');
-      return problems;
-    }, '&voice=off');
-
-    flow('(k) microphone denied switches to tap-only mode', async (app) => {
-      start(app);
-      await waitFor(() => app.VF.state.micAvailable === false, 'mic marked unavailable');
-      const problems = [];
-      if (app.VF.micManager.getState() !== 'permission-denied') problems.push('state ' + app.VF.micManager.getState());
-      if (app.fake.listens !== 0) problems.push('unexpected listens ' + app.fake.listens);
-      if (!visible($$(app, '#notice')) || !$$(app, '#notice').textContent.includes('Chrome')) problems.push('no Chrome settings instruction');
-      if (!visible($$(app, '#btn-mic-retry'))) problems.push('no mic retry button');
-      $$(app, '.lang-pick[data-lang="en"]').click();
-      await waitFor(() => app.VF.state.spec.id === 'greet', 'home');
-      $$(app, '#s-home [data-option="bill"]').click();
-      await waitFor(() => app.VF.state.spec.field === 'name' && visible($$(app, '#type-form')), 'the name question with a text box');
-      typeAndSend(app, 'Ravi');
-      await waitFor(() => app.VF.state.kind === 'confirm', 'typed name confirmed');
-      if (app.fake.listens !== 0) problems.push('listens incremented after denial: ' + app.fake.listens);
-      return problems;
-    }, '&denymic');
-
-    flow('(g) switching between questions does not repeatedly request mic permission', async (app) => {
-      app.say('english', 'bill', 'Ravi', 'yes', '1234567890', 'yes', '9876543210');
-      start(app);
-      await waitFor(() => app.VF.state.kind === 'confirm' && app.VF.state.bill.mobile === '9876543210', 'mobile confirm');
-      const problems = [];
-      if (app.VF.micManager.permissionRequestCount > 1) problems.push('permission requested ' + app.VF.micManager.permissionRequestCount + ' times');
-      if (app.VF.voiceManager.recognitionCreations !== 1) problems.push('recognition created ' + app.VF.voiceManager.recognitionCreations + ' times');
-      if (app.fake.creations !== 1) problems.push('FakeRecognition created ' + app.fake.creations + ' times');
-      return problems;
-    });
-
-    flow('(h) only one recognition session can run at a time', async (app) => {
-      app.say('english', 'bill');
-      start(app);
-      await waitFor(() => app.VF.state.spec.field === 'name' && app.VF.state.listening, 'listening on name');
-      // Trigger overlapping listen attempts and mic button presses rapidly
-      const p1 = app.VF.voiceManager.listen({ lang: 'en' });
-      const p2 = app.VF.voiceManager.listen({ lang: 'en' });
-      $$(app, '#mic').click();
-      app.say('Ravi');
-      await Promise.all([p1, p2]);
-      const problems = [];
-      if (app.fake.maxConcurrent > 1) problems.push('maxConcurrent was ' + app.fake.maxConcurrent);
-      return problems;
-    });
-
-    flow('(i) going back does not erase previously confirmed answers', async (app) => {
-      app.say('english', 'bill', 'Ravi', 'yes', '1234567890', 'yes');
-      start(app);
-      await waitFor(() => app.VF.state.appState === 'MOBILE_NUMBER', 'at mobile step');
-      $$(app, '#commands [data-cmd="back"]').click();
-      await waitFor(() => app.VF.state.appState === 'CONSUMER_NUMBER', 'back at consumer step');
-      const problems = [];
-      if (app.VF.state.bill.name !== 'Ravi') problems.push('name lost: ' + app.VF.state.bill.name);
-      if (app.VF.state.bill.consumer !== '1234567890') problems.push('consumer lost: ' + app.VF.state.bill.consumer);
-      // Enter an unconfirmed consumer number, then press Back during confirmation -> must restore confirmed value
-      app.say('9999999999');
-      await waitFor(() => app.VF.state.kind === 'confirm' && app.VF.state.bill.consumer === '9999999999', 'new consumer confirm');
-      $$(app, '#commands [data-cmd="back"]').click();
-      await waitFor(() => app.VF.state.kind === 'value' && app.VF.state.appState === 'CONSUMER_NUMBER', 'back to consumer input');
-      if (app.VF.state.bill.consumer !== '1234567890') problems.push('unconfirmed edit overwrote confirmed consumer: ' + app.VF.state.bill.consumer);
-      return problems;
-    });
-
-    flow('(j) switching Hindi, Telugu, English updates recognition locale and responses', async (app) => {
-      app.say('हिंदी', 'बिजली का बिल');
-      start(app);
-      await waitFor(() => app.VF.state.appState === 'NAME' && app.VF.state.listening, 'listening in Hindi');
-      const problems = [];
-      if (!app.fake.heardLangs.includes('hi-IN')) problems.push('missing hi-IN');
-      if ($$(app, '#s-stage .q-main').textContent !== 'आपका नाम क्या है?') problems.push('not Hindi question');
-
-      // Switch to Telugu
-      const selSpeak = $$(app, '#sel-speak');
-      const selShow = $$(app, '#sel-show');
-      selSpeak.value = 'te';
-      selSpeak.dispatchEvent(new Event('change'));
-      selShow.value = 'te';
-      selShow.dispatchEvent(new Event('change'));
-      app.VF.runCommand('repeat');
-      await waitFor(() => app.fake.heardLangs.includes('te-IN'), 'listening in Telugu');
-      if ($$(app, '#s-stage .q-main').textContent !== 'మీ పేరు ఏమిటి?') problems.push('not Telugu question');
-
-      // Switch to English
-      selSpeak.value = 'en';
-      selSpeak.dispatchEvent(new Event('change'));
-      selShow.value = 'en';
-      selShow.dispatchEvent(new Event('change'));
-      app.VF.runCommand('repeat');
-      await waitFor(() => app.fake.heardLangs.includes('en-IN'), 'listening in English');
-      if ($$(app, '#s-stage .q-main').textContent !== 'What is your name?') problems.push('not English question');
-      return problems;
-    });
-
-    flow('(l) multiple button taps do not trigger duplicate submissions or payments', async (app) => {
-      app.say('english', 'bill', 'Ravi', 'yes', '1234567890', 'yes', '9876543210', 'yes', 'no');
-      start(app);
-      await waitFor(() => app.VF.state.appState === 'REVIEW', 'at review');
-      const payBtn = $$(app, '#s-review [data-answer="yes"]');
-      for (let i = 0; i < 5; i++) payBtn.click();
-      await waitFor(() => app.VF.state.appState === 'PAYMENT_SUCCESS', 'at payment success');
-      // The success line is spoken just after the screen changes: wait for it, then make
-      // sure the extra taps did not say it (or pay) again.
-      await waitFor(() => /Payment done \(demo\)/.test(spokenText(app)), 'the payment line');
-      await sleep(300);
-      const paidLines = (spokenText(app).match(/Payment done \(demo\)/g) || []).length;
-      const problems = [];
-      if (paidLines !== 1) problems.push('paid spoken ' + paidLines + ' times');
-      const contBtn = $$(app, '#s-success [data-option="continue"]');
-      for (let i = 0; i < 4; i++) contBtn.click();
-      await waitFor(() => app.VF.state.appState === 'SAVE_DETAILS', 'at save details');
-      const saveBtn = $$(app, '#s-save [data-answer="yes"]');
-      for (let i = 0; i < 4; i++) saveBtn.click();
-      await waitFor(() => app.VF.state.appState === 'HOME', 'back home');
-      return problems;
-    });
-
-    flow('(m) refreshing the application does not expose sensitive information', async (app) => {
-      const secret = 'TopS3cret!99';
-      await app.w.saveLogin({ key: 'home', username: 'ravi.home', password: secret });
-      app.say('english', 'fill a paper form', 'sample', 'yes', 'yes', 'for me',
-        'Sita Devi', 'yes',
-        'yes', 'Rama Rao', 'yes',
-        '15 August 1960', 'yes',
-        'female',
-        '9876543210', 'yes',
-        '2345 6789 0123', 'yes');
-      start(app);
-      await waitFor(() => app.VF.state.paper && app.VF.state.paper.answers.aadhaar === '234567890123', 'aadhaar entered');
-
-      // Simulate page refresh by opening a fresh iframe WITHOUT clearing localStorage/sessionStorage
-      const frame2 = document.createElement('iframe');
-      frame2.src = 'index.html?fakespeech&store=test&silence=250&idle=150&fp=40&voice=off';
-      document.getElementById('frames').appendChild(frame2);
-      await new Promise((r) => { frame2.onload = r; });
-      const w2 = frame2.contentWindow;
-      const problems = [];
-      const html2 = w2.document.documentElement.outerHTML;
-      const ls = Object.keys(localStorage).map((k) => localStorage.getItem(k)).join('\n');
-      const ss = Object.keys(sessionStorage).map((k) => sessionStorage.getItem(k)).join('\n');
-      if (html2.includes(secret) || ls.includes(secret) || ss.includes(secret)) problems.push('password exposed after refresh');
-      if (html2.includes('234567890123') || ls.includes('234567890123') || ss.includes('234567890123')) problems.push('aadhaar exposed after refresh');
-      if (w2.VF.state.paper !== null) problems.push('paper state persisted after refresh');
-      frame2.remove();
-      return problems;
-    });
-
-    flow('invalid AI form JSON triggers friendly fallback', async (app) => {
-      app.w.fakeAI.form = { readable: true, title: 'Broken' }; // missing fields array
-      app.say('english', 'fill a paper form');
-      start(app);
-      await waitFor(() => app.VF.state.screen === 'upload', 'upload screen');
-      // Use sample image via loadFile-like flow is tested above; here trigger readPaper with non-sample form
-      const c = app.w.drawSampleForm();
-      app.w.usePhoto(c, false, c.toDataURL('image/jpeg', 0.7));
-      app.say('yes');
-      await waitFor(() => spokenText(app).includes('I cannot analyse this document right now.'), 'aiUnavailable spoken');
-      return [];
-    }, '&fakeai');
-
-    flow('(n) keep-alive: one listening session serves the whole bill flow (no repeated mic prompts)', async (app) => {
-      app.say('english', 'bill', 'Ravi', 'yes',
-        'nine eight seven six five four three two one zero', 'yes',
-        'nine eight seven six five four three two one zero', 'yes',
-        'no',          // no saved login
-        'yes',         // pay
-        'continue',
-        'no');         // do not save
-      start(app);
-      await waitFor(() => app.VF.state.bill.paid && app.VF.state.spec.id === 'greet', 'bill paid and back home', 30000);
-      const problems = [];
-      const starts = app.VF.voiceManager.recognitionStarts;
-      if (!app.VF.voiceManager.keepAlive) problems.push('keep-alive mode is off');
-      // One session for the language question (Hindi first), one in English for the rest.
-      if (starts > 2) problems.push('recognition started ' + starts + ' times (each start can show a permission prompt)');
-      if (app.fake.listens > 2) problems.push('fake mic started ' + app.fake.listens + ' times');
-      if (app.VF.state.bill.consumer !== '9876543210') problems.push('consumer ' + app.VF.state.bill.consumer);
-      return problems;
-    }, '&keepalive&gap=400');
-
-    flow('normal mode still starts a fresh session per question (Chrome on localhost)', async (app) => {
-      app.say('english', 'bill', 'Ravi', 'yes');
-      start(app);
-      await waitFor(() => app.VF.state.spec.field === 'consumer', 'the consumer question');
-      return app.VF.voiceManager.keepAlive ? ['keep-alive should be off on http://localhost in Chrome'] : [];
-    });
-
-    flow('voice choice prefers smooth voices and honours the style', async (app) => {
-      const w = app.w;
-      const V = (name, lang, localService = true) => ({ name, lang, localService });
-      const pick = (voices, code, style) => voices
-        .map((v) => ({ v, s: w.voiceScore(v, code, style) })).filter((x) => x.s > 0)
-        .sort((a, b) => b.s - a.s).map((x) => x.v.name)[0];
-      const problems = [];
-      const hindi = [V('Lekha', 'hi-IN'), V('Lekha (Enhanced)', 'hi-IN'), V('Google हिन्दी', 'hi-IN', false), V('Samantha', 'en-US')];
-      if (pick(hindi, 'hi-IN', 'auto') !== 'Lekha (Enhanced)') problems.push('hindi auto: ' + pick(hindi, 'hi-IN', 'auto'));
-      if (pick([V('Lekha', 'hi-IN'), V('Google हिन्दी', 'hi-IN', false)], 'hi-IN', 'auto') !== 'Google हिन्दी') problems.push('google not preferred');
-      const english = [V('Rishi', 'en-IN'), V('Isha (Premium)', 'en-IN'), V('Zarvox', 'en-US'), V('Daniel', 'en-GB')];
-      if (pick(english, 'en-IN', 'auto') !== 'Isha (Premium)') problems.push('english auto: ' + pick(english, 'en-IN', 'auto'));
-      if (pick(english, 'en-IN', 'male') !== 'Rishi') problems.push('english male: ' + pick(english, 'en-IN', 'male'));
-      if (w.voiceScore(V('Zarvox', 'en-US'), 'en-IN', 'auto') > 0) problems.push('novelty voice allowed');
-      if (pick([V('Lekha', 'hi-IN')], 'hi-IN', 'male') !== 'Lekha') problems.push('no fallback when the style is missing');
-      const merged = w.mergeLines([{ say: 'I heard: nine, eight.', lang: 'en' }, { say: 'Is this right?', lang: 'en' }, { say: 'हाँ', lang: 'hi' }]);
-      if (merged.length !== 2 || merged[0].say !== 'I heard: nine, eight. Is this right?') problems.push('merge: ' + JSON.stringify(merged));
-      return problems;
-    });
-
-    flow('a number is read back as one flowing sentence', async (app) => {
-      app.say('english', 'bill', 'Ravi', 'yes', 'nine eight seven six five four three two one zero');
-      start(app);
-      await waitFor(() => app.VF.state.kind === 'confirm' && app.VF.state.spec.field === 'consumer', 'the read-back');
-      await waitFor(() => app.fake.spoken.some((l) => l.includes('nine, eight, seven, six, five, four, three, two, one, zero')), 'one utterance with all the digits');
-      const line = app.fake.spoken.find((l) => l.includes('nine, eight, seven'));
-      return line.includes('Is this right?') ? [] : ['question not in the same utterance: ' + line];
-    });
-
-    flow('Hindi lines are spoken with the Hindi voice, not English', async (app) => {
-      app.say('हिंदी', 'बिजली का बिल');
-      start(app);
-      await waitFor(() => app.fake.spoken.some((l) => l.includes('आपका नाम क्या है?')), 'the name question spoken');
-      const k = app.fake.spoken.findIndex((l) => l.includes('आपका नाम क्या है?'));
-      return app.fake.spokenLangs[k] === 'hi-IN' ? [] : ['spoken with ' + app.fake.spokenLangs[k]];
-    });
-
-    const useSarvam = async (app) => {
+    flow('formal style can be chosen in Settings', async (app) => {
+      await startTalk(app, 'en', 'te');
       $$(app, '#btn-settings').click();
-      const engine = $$(app, '#voice-engine');
-      engine.value = 'sarvam';
-      engine.dispatchEvent(new Event('change'));
-      const shown = !$$(app, '#sarvam-box').hidden;
+      const sel = $$(app, '#tr-style');
+      sel.value = 'formal';
+      sel.dispatchEvent(new Event('change'));
       $$(app, '#settings').close();
-      return shown;
-    };
+      app.say('How much does this cost?');
+      $$(app, '#mic-a').click();
+      await waitFor(() => app.w.fakeSarvam.translateRequests.length === 1, 'the translation');
+      const tr = app.w.fakeSarvam.translateRequests[0];
+      return tr.mode === 'formal' && !tr.output_script ? [] : ['request: ' + show(tr)];
+    });
 
-    flow('Sarvam natural voice; Aadhaar read-back never sent to Sarvam', async (app) => {
+    flow('Odia uses Sarvam’s od-IN code', async (app) => {
+      await startTalk(app, 'en', 'od');
+      app.say('Thank you');
+      $$(app, '#mic-a').click();
+      await waitFor(() => app.w.fakeSarvam.translateRequests.length === 1, 'the translation');
+      return app.w.fakeSarvam.translateRequests[0].target_language_code === 'od-IN' ? [] : ['target ' + app.w.fakeSarvam.translateRequests[0].target_language_code];
+    });
+
+    flow('clear conversation needs two taps, and nothing is stored', async (app) => {
+      await startTalk(app);
+      app.say('मेरा नाम राम है');
+      $$(app, '#mic-a').click();
+      await waitFor(() => messages(app).length === 1 && !$$(app, '#chat .msg-tr.pending'), 'a message');
       const problems = [];
-      if (!(await useSarvam(app))) problems.push('no Sarvam settings shown');
-      app.say('english', 'fill a paper form', 'sample', 'yes', 'yes', 'for me',
-        'Sita Devi', 'yes', 'yes', 'Rama Rao', 'yes', '15 August 1960', 'yes', 'female',
-        '9876543210', 'yes', '2345 6789 0123');
-      start(app);
-      await waitFor(() => app.VF.state.spec.field === 'aadhaar' && app.VF.state.kind === 'confirm', 'the Aadhaar read-back', 25000);
-      await waitFor(() => app.fake.spoken.some((l) => l.includes('two, three, four, five')), 'the read-back on the device voice');
-      const fs = app.w.fakeSarvam;
-      const sent = fs.requests.map((r) => r.text).join('\n');
-      if (!fs.played.some((tx) => tx.includes('Please say the Aadhaar number.'))) problems.push('questions not played with Sarvam');
-      if (/two, three, four, five|2345|0123/.test(sent)) problems.push('Aadhaar sent to Sarvam');
-      const english = fs.requests.filter((r) => r.language_code === 'en-IN');
-      if (!english.length || !english.every((r) => r.model === 'bulbul:v3' && r.speaker)) problems.push('bad request: ' + JSON.stringify(fs.requests[0]));
+      const stored = Object.keys(localStorage).filter((k) => k.startsWith('vaaniform-test.')).map((k) => localStorage.getItem(k)).join('\n');
+      if (stored.includes('राम')) problems.push('conversation stored');
+      $$(app, '#btn-clear').click();
+      if (messages(app).length !== 1) problems.push('cleared on the first tap');
+      $$(app, '#btn-clear').click();
+      if (messages(app).length !== 0) problems.push('not cleared');
       return problems;
-    }, '&fakesarvam');
+    });
 
-    flow('Sarvam key refused: device voice takes over and says why', async (app) => {
-      app.w.fakeSarvam.fail = 403;
-      await useSarvam(app);
-      app.say('english', 'bill');
-      start(app);
-      await waitFor(() => app.fake.spoken.some((l) => l.includes('What is your name?')), 'the device voice');
-      await waitFor(() => $$(app, '#notice').textContent.includes('Sarvam key was not accepted'), 'the notice');
-      return [];
-    }, '&fakesarvam');
-
-    flow('Sarvam hears the answers; the Aadhaar answer is heard by the device only', async (app) => {
-      app.say('english', 'fill a paper form', 'sample', 'yes', 'yes', 'for me',
-        'Sita Devi', 'yes', 'yes', 'Rama Rao', 'yes', '15 August 1960', 'yes', 'female',
-        '9876543210', 'yes', '2345 6789 0123', 'yes');
-      start(app);
-      await waitFor(() => app.VF.state.paper && app.VF.state.paper.answers.aadhaar === '234567890123', 'the Aadhaar answer', 25000);
-      const fs = app.w.fakeSarvam;
+    flow('Telugu speaker: the app itself switches to Telugu', async (app) => {
+      await startTalk(app, 'te', 'en');
       const problems = [];
-      if (fs.sttRequests.length < 10) problems.push('only ' + fs.sttRequests.length + ' answers went to Sarvam');
-      if (fs.sttRequests.some((r) => /2345|6789|0123/.test(r.text))) problems.push('Aadhaar sent to Sarvam');
-      if (!fs.sttRequests.every((r) => r.model === 'saaras:v4' && r.mode === 'transcribe')) problems.push('bad request ' + JSON.stringify(fs.sttRequests[0]));
-      if (!fs.sttRequests.some((r) => r.language_code === 'en-IN')) problems.push('not asked in English');
+      if (!$$(app, '#btn-swap').textContent.includes('మార్చు')) problems.push('swap button: ' + $$(app, '#btn-swap').textContent);
+      if (!$$(app, '#status-a').textContent.includes('తెలుగు')) problems.push('status: ' + $$(app, '#status-a').textContent);
+      return problems;
+    });
+
+    flow('each side’s words are in that person’s language', async (app) => {
+      await startTalk(app, 'hi', 'te');
+      const problems = [];
+      if (!$$(app, '#status-a').textContent.includes('में बोलें')) problems.push('A: ' + $$(app, '#status-a').textContent);
+      if (!$$(app, '#status-b').textContent.includes('మాట్లాడండి')) problems.push('B: ' + $$(app, '#status-b').textContent);
+      return problems;
+    });
+
+    flow('microphone denied: microphones off, typing still translates', async (app) => {
+      await startTalk(app);
+      await waitFor(() => $$(app, '#mic-a').disabled, 'the mic disabled');
+      $$(app, '.side-a .side-type').click();
+      $$(app, '#type-input').value = 'धन्यवाद';
+      $$(app, '#type-box').requestSubmit();
+      await waitFor(() => messages(app).length === 1 && !$$(app, '#chat .msg-tr.pending'), 'the translation');
+      return $$(app, '#notice-text').textContent ? [] : ['no notice'];
+    }, '&fakesarvam&denymic');
+
+    flow('a new turn stops the translation being read', async (app) => {
+      await startTalk(app, 'hi', 'ta');
+      app.say('पहला वाक्य');
+      $$(app, '#mic-a').click();
+      await waitFor(() => app.w.fakeSarvam.played.length === 1, 'the first translation spoken');
+      app.say('இரண்டாவது');
+      $$(app, '#mic-b').click();
+      await waitFor(() => messages(app).length === 2 && !$$(app, '#chat .msg-tr.pending'), 'the second translation');
+      return app.VF.voiceManager.listening ? ['still listening'] : [];
+    });
+
+    // ---------- Filling a form ----------
+
+    // Welcome → Home → Fill a form → your language → the upload screen.
+    async function startForm(app, lang = 'te') {
+      $$(app, '#btn-get-started').click();
+      $$(app, '#btn-home-form').click();
+      await waitFor(() => visible($$(app, '#form-lang-grid [data-lang="' + lang + '"]')), 'the language grid');
+      $$(app, '#form-lang-grid [data-lang="' + lang + '"]').click();
+      $$(app, '#btn-form-lang').click();
+      await waitFor(() => visible($$(app, '#btn-sample')), 'the upload screen');
+    }
+    const FF = (app) => app.w.FormFill.state;
+    const field = (app) => FF(app).order[FF(app).i];
+    const atField = (app, id, stage = 'ask') => field(app) && field(app).id === id && FF(app).stage === stage;
+
+    flow('form: Telugu speaker fills the English sample form, one question at a time', async (app) => {
+      await startForm(app, 'te');
+      $$(app, '#btn-sample').click();
+      await waitFor(() => visible($$(app, '#check-detected')), 'the detected form');
+      const problems = [];
+      if (!$$(app, '#detected-title').textContent.includes('సేవింగ్స్')) problems.push('title: ' + $$(app, '#detected-title').textContent);
+      if ($all(app, '#detected-fields li').length !== 11) problems.push('boxes: ' + $all(app, '#detected-fields li').length);
+      app.say('సీతా దేవి', 'రామారావు', '15 ఆగస్టు 1960', 'స్త్రీ', '9876543210', '2345 6789 0123');
+      $$(app, '#btn-start-fill').click();
+      // 1. Full name: transliterated into English letters.
+      await waitFor(() => atField(app, 'full_name', 'confirm'), 'the name to confirm');
+      if (!$$(app, '#fill-question').textContent.includes('పూర్తి పేరు')) problems.push('question: ' + $$(app, '#fill-question').textContent);
+      if ($$(app, '#fill-progress-label').textContent !== 'ప్రశ్న 1 / 9') problems.push('progress: ' + $$(app, '#fill-progress-label').textContent);
+      const tr = app.w.fakeSarvam.transliterateRequests[0];
+      if (!tr || tr.source_language_code !== 'te-IN' || tr.target_language_code !== 'en-IN') problems.push('transliterate: ' + show(tr));
+      if (!$$(app, '#fill-answer-value').textContent.includes('సీతా దేవి')) problems.push('answer: ' + $$(app, '#fill-answer-value').textContent);
+      $$(app, '#btn-answer-yes').click();
+      await waitFor(() => atField(app, 'relative_name', 'confirm'), 'the second name');
+      $$(app, '#btn-answer-yes').click();
+      // 3. Date of birth: a Telugu month name, checked and written as DD/MM/YYYY.
+      await waitFor(() => atField(app, 'dob', 'confirm'), 'the date');
+      if ($$(app, '#fill-answer-value').textContent !== '15/08/1960') problems.push('date: ' + $$(app, '#fill-answer-value').textContent);
+      $$(app, '#btn-answer-yes').click();
+      // 4. Gender: "స్త్రీ" picks Female straight away. 5. Mobile.
+      await waitFor(() => atField(app, 'mobile', 'confirm'), 'the mobile number');
+      if (FF(app).answers.gender.value !== 'Female') problems.push('gender: ' + show(FF(app).answers.gender));
+      $$(app, '#btn-answer-yes').click();
+      // 6. Aadhaar: heard by the device, masked, never sent to Sarvam.
+      await waitFor(() => atField(app, 'aadhaar', 'confirm'), 'the Aadhaar number');
+      if ($$(app, '#fill-answer-value').textContent !== 'XXXX XXXX 0123') problems.push('aadhaar shown: ' + $$(app, '#fill-answer-value').textContent);
       if (app.fake.listens < 1) problems.push('the device did not hear the Aadhaar answer');
+      $$(app, '#btn-answer-yes').click();
+      // 7. PAN: skip it.
+      await waitFor(() => atField(app, 'pan'), 'the PAN question');
+      $$(app, '#fill-skip').click();
+      // 8. Address: transliterated. 9. Nominee: skip.
+      app.say('12, గాంధీ రోడ్, విజయవాడ');
+      await waitFor(() => atField(app, 'address', 'confirm'), 'the address');
+      $$(app, '#btn-answer-yes').click();
+      await waitFor(() => atField(app, 'nominee'), 'the nominee question');
+      $$(app, '#fill-skip').click();
+      // The filled form.
+      await waitFor(() => visible($$(app, '#overlay-wrap canvas')), 'the filled form');
+      const tag = (id) => ($$(app, '.overlay-answer[data-field="' + id + '"]') || {}).textContent;
+      if (tag('aadhaar') !== 'XXXX XXXX 0123') problems.push('aadhaar overlay: ' + tag('aadhaar'));
+      if (tag('dob') !== '15/08/1960') problems.push('dob overlay: ' + tag('dob'));
+      if (tag('pan') !== '' || tag('signature') !== '') problems.push('skipped or signature box not blank');
+      const sent = JSON.stringify(app.w.fakeSarvam);
+      if (/2345|6789|0123/.test(sent)) problems.push('Aadhaar digits sent to Sarvam');
+      if (app.doc.documentElement.outerHTML.includes('234567890123')) problems.push('full Aadhaar in the page');
+      $$(app, '#btn-download-pdf').click();
+      if (!(FF(app).pdfSize > 1000)) problems.push('pdf size ' + FF(app).pdfSize);
+      $$(app, '#btn-finish-form').click();
+      await waitFor(() => app.VF.state.screen === 'home', 'back home');
+      if ($$(app, '#overlay-wrap canvas') || $$(app, '#form-preview img')) problems.push('photo not deleted');
       return problems;
-    }, '&fakesarvam');
+    }, '&fakesarvam&voice=off');
 
-    flow('Sarvam refuses the key: the browser listens instead and says why', async (app) => {
-      app.w.fakeSarvam.sttFail = 403;
-      // The first answer goes to Sarvam (refused), then the browser hears it again.
-      app.say('english', 'english', 'bill');
-      start(app);
-      await waitFor(() => app.VF.state.spec.field === 'name', 'the name question');
-      await waitFor(() => $$(app, '#notice').textContent.includes('SARVAM_API_KEY'), 'the notice');
+    flow('form: a wrong mobile number is refused with the reason', async (app) => {
+      await startForm(app, 'en');
+      $$(app, '#btn-sample').click();
+      await waitFor(() => visible($$(app, '#btn-start-fill')), 'the detected form');
+      app.say('Ravi Kumar');
+      $$(app, '#btn-start-fill').click();
+      await waitFor(() => atField(app, 'full_name', 'confirm'), 'the name');
       const problems = [];
-      if (app.w.fakeSarvam.sttRequests.length !== 1) problems.push('kept trying Sarvam: ' + app.w.fakeSarvam.sttRequests.length);
-      if (app.fake.listens < 2) problems.push('browser did not take over');
+      if ($$(app, '#fill-answer-value').textContent !== 'Ravi Kumar') problems.push('English name: ' + $$(app, '#fill-answer-value').textContent);
+      if (app.w.fakeSarvam.transliterateRequests.length) problems.push('transliterated English');
+      $$(app, '#btn-answer-yes').click();
+      // Skip to the mobile question, then give 9 digits.
+      for (let k = 0; k < 6 && !atField(app, 'mobile'); k++) {
+        await waitFor(() => FF(app).stage === 'ask', 'a question');
+        if (!atField(app, 'mobile')) $$(app, '#fill-skip').click();
+      }
+      await waitFor(() => atField(app, 'mobile'), 'the mobile question');
+      app.say('987654321');
+      await waitFor(() => FF(app).feedback === 'lengthWrong', 'the length message');
+      const msg = $$(app, '#fill-feedback').textContent;
+      if (!msg.includes('9') || !msg.includes('10') || $$(app, '#fill-feedback').hidden) problems.push('message: ' + msg);
+      app.say('98765 43210');
+      await waitFor(() => atField(app, 'mobile', 'confirm'), 'the corrected number');
+      if ($$(app, '#fill-answer-value').textContent !== '98765 43210') problems.push('mobile: ' + $$(app, '#fill-answer-value').textContent);
       return problems;
-    }, '&fakesarvam');
+    }, '&fakesarvam&voice=off');
 
-    flow('speech recognition can be set to the device only', async (app) => {
-      $$(app, '#btn-settings').click();
-      const sel = $$(app, '#stt-engine');
-      sel.value = 'device';
-      sel.dispatchEvent(new Event('change'));
-      $$(app, '#settings').close();
-      app.say('english', 'bill');
-      start(app);
-      await waitFor(() => app.VF.state.spec.field === 'name', 'the name question');
-      return app.w.fakeSarvam.sttRequests.length ? ['Sarvam used: ' + app.w.fakeSarvam.sttRequests.length] : [];
-    }, '&fakesarvam');
+    flow('form: answers become the form’s language (rules)', async (app) => {
+      await startForm(app, 'te');
+      const F = FF(app);
+      F.lang = 'te';
+      F.form = { form_language: 'hi', fields: [] };
+      const conv = (f, text) => app.w.FormFill.convert(f, text);
+      const problems = [];
+      const name = await conv({ id: 'n', type: 'name', label: 'नाम' }, 'సీతా దేవి');
+      const reqs = app.w.fakeSarvam.transliterateRequests.map((r) => r.source_language_code + '→' + r.target_language_code);
+      if (show(reqs) !== show(['te-IN→en-IN', 'en-IN→hi-IN'])) problems.push('Telugu → Hindi name goes through English: ' + show(reqs));
+      if (!name.value.startsWith('{hi-IN}')) problems.push('name: ' + show(name));
+      F.form = { form_language: 'en', fields: [] };
+      const job = await conv({ id: 'j', type: 'text', label: 'Occupation' }, 'నేను రైతుని');
+      if (job.value !== '[en-IN] నేను రైతుని') problems.push('text translated: ' + show(job));
+      const mobile = await conv({ id: 'm', type: 'phone', label: 'Mobile' }, '987654321');
+      if (mobile.error !== 'lengthWrong' || mobile.vars.n !== 9) problems.push('9-digit mobile: ' + show(mobile));
+      const pan = await conv({ id: 'p', type: 'pan', label: 'PAN' }, 'abcde 1234 f');
+      if (pan.value !== 'ABCDE1234F' || pan.shown === 'ABCDE1234F') problems.push('PAN: ' + show(pan));
+      const d = app.w.FormFill.englishWordsToDate;
+      for (const [said, want] of [['Fifteenth August, nineteen sixty', '15/08/1960'], ['15th of August 1960', '15/08/1960'], ['the first of January two thousand five', '01/01/2005']]) {
+        if (d(said) !== want) problems.push(said + ' → ' + d(said));
+      }
+      return problems;
+    }, '&fakesarvam&voice=off');
+
+    flow('form: a real photo asks before sending, then reads it', async (app) => {
+      await startForm(app, 'te');
+      const canvas = app.w.drawSampleForm();
+      const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.9));
+      const dt = new app.w.DataTransfer();
+      dt.items.add(new app.w.File([blob], 'form.jpg', { type: 'image/jpeg' }));
+      const input = $$(app, '#file-upload');
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change'));
+      await waitFor(() => visible($$(app, '#check-buttons [data-key="sendYes"]')), 'the send question');
+      const problems = [];
+      if (app.w.fakeSarvam.readRequests.length) problems.push('sent before asking');
+      $$(app, '#check-buttons [data-key="sendYes"]').click();
+      await waitFor(() => visible($$(app, '#check-detected')), 'the detected form');
+      const r = app.w.fakeSarvam.readRequests[0];
+      if (!r || r.language !== 'te') problems.push('read request: ' + show(r));
+      return problems;
+    }, '&fakesarvam&voice=off');
+
+    flow('form: a PDF is declined with a clear message', async (app) => {
+      await startForm(app, 'en');
+      const dt = new app.w.DataTransfer();
+      dt.items.add(new app.w.File(['%PDF-1.4'], 'form.pdf', { type: 'application/pdf' }));
+      const input = $$(app, '#file-upload');
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change'));
+      await waitFor(() => $$(app, '#notice-text').textContent.includes('PDF'), 'the notice');
+      return [];
+    }, '&fakesarvam&voice=off');
+
+    flow('form: Tamil speaker gets the sample labels in Tamil', async (app) => {
+      await startForm(app, 'ta');
+      $$(app, '#btn-sample').click();
+      await waitFor(() => visible($$(app, '#check-detected')), 'the detected form');
+      const first = $$(app, '#detected-fields .fc-name').textContent;
+      return first.startsWith('[ta-IN]') ? [] : ['label: ' + first];
+    }, '&fakesarvam&voice=off');
+
+    flow('form: Home in the middle deletes the photo', async (app) => {
+      await startForm(app, 'en');
+      $$(app, '#btn-sample').click();
+      await waitFor(() => visible($$(app, '#btn-start-fill')), 'the detected form');
+      $$(app, '#btn-start-fill').click();
+      await waitFor(() => field(app), 'the first question');
+      $$(app, '#btn-home').click();
+      await waitFor(() => app.VF.state.screen === 'home', 'home');
+      const problems = [];
+      if ($$(app, '#form-preview img')) problems.push('preview kept');
+      if (FF(app).source) problems.push('photo kept');
+      if (visible($$(app, '#form-dock'))) problems.push('form microphone still shown');
+      return problems;
+    }, '&fakesarvam&voice=off');
 
     (async () => {
       for (const f of flows) {
@@ -740,8 +510,7 @@
         } catch (err) {
           problems = [err.message];
         }
-        const detail = problems.join('\n') + (app ? '\n--- spoken ---\n' + app.fake.spoken.slice(-12).join('\n') : '');
-        report('flows', f.name, problems.length === 0, detail);
+        report(f.name, problems.length === 0, problems.join('\n'));
         if (app && problems.length === 0) app.frame.remove();
       }
       clearTestStorage();

@@ -337,14 +337,16 @@
     </select>
     <div id="sarvam-box" class="sarvam-box" hidden>
       <p id="sarvam-status" class="sarvam-status"></p>
-      <label for="sarvam-key" id="sarvam-key-label"></label>
-      <input id="sarvam-key" type="password" autocomplete="off" spellcheck="false">
-      <label class="check"><input id="sarvam-remember" type="checkbox"> <span id="sarvam-remember-label"></span></label>
-      <div class="settings-buttons">
-        <button id="sarvam-key-save" type="button"></button>
-        <button id="sarvam-key-clear" type="button"></button>
+      <div id="sarvam-key-fields">
+        <label for="sarvam-key" id="sarvam-key-label"></label>
+        <input id="sarvam-key" type="password" autocomplete="off" spellcheck="false">
+        <label class="check"><input id="sarvam-remember" type="checkbox"> <span id="sarvam-remember-label"></span></label>
+        <div class="settings-buttons">
+          <button id="sarvam-key-save" type="button"></button>
+          <button id="sarvam-key-clear" type="button"></button>
+        </div>
+        <p class="muted"><a id="sarvam-get-key" href="https://dashboard.sarvam.ai" target="_blank" rel="noopener"></a></p>
       </div>
-      <p class="muted"><a id="sarvam-get-key" href="https://dashboard.sarvam.ai" target="_blank" rel="noopener"></a></p>
       <label for="sarvam-speaker" id="sarvam-speaker-label"></label>
       <select id="sarvam-speaker"></select>
       <p id="sarvam-privacy" class="muted"></p>
@@ -367,6 +369,15 @@
     <label for="voice-volume"><span id="voice-volume-label"></span> <output id="voice-volume-out"></output></label>
     <input id="voice-volume" type="range" min="0.1" max="1" step="0.05">
     <button id="voice-test" type="button"></button>
+
+    <h3 id="stt-heading"></h3>
+    <label for="stt-engine" id="stt-label"></label>
+    <select id="stt-engine">
+      <option value="auto"></option>
+      <option value="sarvam"></option>
+      <option value="device"></option>
+    </select>
+    <p id="stt-status" class="sarvam-status"></p>
 
     <h3 id="lang-heading"></h3>
     <label for="sel-speak" id="lbl-speak"></label>

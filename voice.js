@@ -344,9 +344,15 @@ function mergeLines(lines) {
 }
 
 class VoiceManager {
-  constructor({ micManager, getPrefs, getConfig, onListeningChange, onSpeakingChange, onCaption, onLiveTranscript, onVisibilityPause, onTtsError }) {
+  constructor({ micManager, getPrefs, getConfig, onListeningChange, onSpeakingChange, onCaption, onLiveTranscript, onVisibilityPause, onTtsError, onSttError, onSttProcessing }) {
     this.mic = micManager || new MicPermissionManager();
     this.onTtsError = onTtsError || (() => {});
+    this.onSttError = onSttError || (() => {});
+    this.onSttProcessing = onSttProcessing || (() => {});
+    this._stream = null;         // one microphone stream, kept open while Sarvam listens
+    this._audioCtx = null;
+    this._sttBroken = false;     // Sarvam refused the key or ran out of credits: stop trying
+    this.sarvamListens = 0;
     this._audio = null;          // the Sarvam clip playing now
     this._audioDone = null;      // resolves it early when speech is stopped
     this.getPrefs = getPrefs || (() => ({ on: false, rate: 0.85, pitch: 1, volume: 0.7, voices: {} }));
@@ -388,6 +394,7 @@ class VoiceManager {
         this.stopListening();
         this.stopSpeaking();
         this._shutdownKeepAlive();   // never leave the microphone on in a hidden tab
+        this._releaseStream();
         if (wasActive) this.onVisibilityPause();
       }
     };
@@ -759,6 +766,12 @@ class VoiceManager {
 
   async stopListening() {
     this._listenSerial++;
+    if (this._activeSession && this._activeSession.kind === 'sarvam') {
+      this._activeSession.cancel();
+      this._setListening(false, null);
+      if (this.mic.isAvailable()) this.mic.setActivity(MIC_STATES.STOPPED);
+      return;
+    }
     if (this.keepAlive) {
       // Detach the waiting question; the session itself keeps running (no new prompt).
       const s = this._activeSession;
@@ -777,13 +790,35 @@ class VoiceManager {
     if (this.mic.isAvailable()) this.mic.setActivity(MIC_STATES.STOPPED);
   }
 
-  async listen({ lang = 'en', digits = 0, free = false, alternatives = 3 } = {}) {
+  // Sarvam speech to text is used when chosen (or 'auto' and available), except for
+  // private answers (Aadhaar, PAN, account numbers), which the device hears itself.
+  useSarvamStt(isPrivate = false) {
+    if (isPrivate || this._sttBroken) return false;
+    const prefs = this.getPrefs();
+    if (prefs.stt === 'device') return false;
+    return typeof window.sarvamReady === 'function' && window.sarvamReady()
+      && (Boolean(window.fakeSarvam) || (typeof MediaRecorder !== 'undefined' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia));
+  }
+
+  async listen({ lang = 'en', digits = 0, free = false, alternatives = 3, private: isPrivate = false } = {}) {
     const serial = ++this._listenSerial;
 
     // Never allow microphone to listen while assistant is speaking.
     if (this.speaking) {
       this.stopSpeaking();
     }
+
+    if (this._activeSession && this._activeSession.kind === 'sarvam') this._activeSession.cancel();
+    // Know whether the local Sarvam proxy is there before choosing (a quick, one-time check).
+    if (window.sarvamProxyCheck) { await window.sarvamProxyCheck; if (serial !== this._listenSerial) return { status: 'cancelled' }; }
+    if (this.useSarvamStt(isPrivate)) {
+      const res = await this._sarvamListen({ serial, lang });
+      if (res.status !== 'fallback') return res;
+      if (serial !== this._listenSerial) return { status: 'cancelled' };
+      // Sarvam could not be used for this answer: the browser listens instead.
+    }
+    // An open recording stream can block the browser's recogniser (Android): release it.
+    if (this._stream) this._releaseStream();
 
     const perm = await this.mic.ensurePermission();
     if (serial !== this._listenSerial) return { status: 'cancelled' };
@@ -849,6 +884,178 @@ class VoiceManager {
           resolve({ status: 'error' });
         }
       }
+    });
+  }
+
+  // ---------- Sarvam speech to text: record one answer, then transcribe it ----------
+
+  async _getStream() {
+    if (this._stream && this._stream.getAudioTracks().some((t) => t.readyState === 'live')) return this._stream;
+    try {
+      this._stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      this.mic.markGranted();
+      return this._stream;
+    } catch (err) {
+      const name = err && err.name;
+      if (name === 'NotAllowedError' || name === 'SecurityError') { this.mic.markDenied(); return 'blocked'; }
+      if (name === 'NotFoundError' || name === 'NotReadableError') { this.mic.markUnavailable(); return 'unavailable'; }
+      return null;
+    }
+  }
+
+  _releaseStream() {
+    if (this._activeSession && this._activeSession.kind === 'sarvam') this._activeSession.cancel();
+    if (this._stream) {
+      this._stream.getTracks().forEach((t) => t.stop());
+      this._stream = null;
+    }
+  }
+
+  // Resolves like listen(): { status: 'ok', text, alternatives } | 'nothing' | 'cancelled' |
+  // 'blocked' | 'unavailable' | 'fallback' (use the browser for this answer).
+  async _sarvamListen({ serial, lang }) {
+    this.sarvamListens++;
+    if (window.fakeSarvam && window.fakeSpeech) return this._fakeSarvamListen({ serial, lang });
+    const stream = await this._getStream();
+    if (serial !== this._listenSerial) return { status: 'cancelled' };
+    if (stream === 'blocked' || stream === 'unavailable') return { status: stream };
+    if (!stream) return { status: 'fallback' };
+
+    const audio = await new Promise((resolve) => {
+      const cfg = this.getConfig();
+      const ctx = this._audioCtx || (this._audioCtx = new (window.AudioContext || window.webkitAudioContext)());
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+
+      const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']
+        .find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+      let recorder;
+      try { recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) { resolve({ status: 'fallback' }); return; }
+      const chunks = [];
+      recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+
+      const startedAt = Date.now();
+      let floor = 0;
+      let floorSamples = 0;
+      let speechMs = 0;
+      let heard = false;
+      let lastVoiceAt = 0;
+      let outcome = null;
+      const endPause = Math.min(cfg.idleMs || 1500, 1500);   // a pause this long ends the answer
+
+      const cleanup = () => {
+        clearInterval(timer);
+        try { source.disconnect(); } catch (e) { /* ignore */ }
+        if (this._activeSession === session) this._activeSession = null;
+      };
+      const finish = (status) => {
+        if (outcome) return;
+        outcome = status;
+        if (recorder.state !== 'inactive') {
+          recorder.onstop = () => {
+            cleanup();
+            resolve(status === 'done' ? { status: 'done', blob: new Blob(chunks, { type: recorder.mimeType || mime || 'audio/webm' }) } : { status });
+          };
+          try { recorder.stop(); } catch (e) { cleanup(); resolve({ status }); }
+        } else {
+          cleanup();
+          resolve({ status });
+        }
+      };
+      const session = { kind: 'sarvam', cancel: () => finish('cancelled') };
+      this._activeSession = session;
+
+      // A simple voice detector: measure the room for a moment, then treat sound well
+      // above that as speech. The answer ends after a short pause.
+      const timer = setInterval(() => {
+        analyser.getFloatTimeDomainData(samples);
+        let sum = 0;
+        for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+        const rms = Math.sqrt(sum / samples.length);
+        const now = Date.now();
+        if (now - startedAt < 300) { floor += rms; floorSamples++; return; }
+        const threshold = Math.max(0.015, (floorSamples ? floor / floorSamples : 0) * 3);
+        if (rms > threshold) {
+          speechMs += 50;
+          lastVoiceAt = now;
+          if (speechMs >= 150 && !heard) heard = true;
+        }
+        if (heard && now - lastVoiceAt > endPause) finish('done');
+        else if (!heard && now - startedAt > cfg.silenceMs) finish('nothing');
+        else if (now - startedAt > SARVAM.maxRecordMs) finish(heard ? 'done' : 'nothing');
+      }, 50);
+
+      recorder.start(250);
+      this._setListening(true, lang);
+      this.mic.setActivity(MIC_STATES.LISTENING);
+    });
+
+    this._setListening(false, null);
+    if (audio.status !== 'done') return audio;
+    if (serial !== this._listenSerial) return { status: 'cancelled' };
+    return this._sarvamTranscribe(audio.blob, lang, serial);
+  }
+
+  async _sarvamTranscribe(blob, lang, serial) {
+    this.mic.setActivity(MIC_STATES.PROCESSING);
+    this.onSttProcessing(true);
+    try {
+      const { text } = await window.sarvamTranscribe(blob, lang);
+      if (serial !== this._listenSerial) return { status: 'cancelled' };
+      return text ? { status: 'ok', text, alternatives: [text], confidence: null } : { status: 'nothing' };
+    } catch (err) {
+      // Wrong key or no credits: stop using Sarvam for this visit. Anything else: just this answer.
+      if (err && (err.status === 401 || err.status === 403 || err.status === 402 || err.status === 503)) this._sttBroken = true;
+      this.onSttError(err);
+      return { status: 'fallback' };
+    } finally {
+      this.onSttProcessing(false);
+    }
+  }
+
+  // Tests: take the scripted answer from fakeSpeech.queue instead of recording.
+  _fakeSarvamListen({ serial, lang }) {
+    return new Promise((resolve) => {
+      const fake = window.fakeSpeech;
+      let done = false;
+      const finish = (res) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (this._activeSession === session) this._activeSession = null;
+        this._setListening(false, null);
+        resolve(res);
+      };
+      const session = { kind: 'sarvam', cancel: () => finish({ status: 'cancelled' }) };
+      this._activeSession = session;
+      this._setListening(true, lang);
+      let timer = null;
+      const take = () => {
+        if (done) return;
+        if (!fake.queue.length) { timer = setTimeout(take, 10); return; }
+        const item = fake.queue.shift();
+        if (item === null || item === undefined) {
+          timer = setTimeout(() => finish({ status: 'nothing' }), this.getConfig().silenceMs);
+          return;
+        }
+        const text = typeof item === 'string' ? item : item.text;
+        timer = setTimeout(async () => {
+          if (done) return;
+          done = true;
+          if (this._activeSession === session) this._activeSession = null;
+          this._setListening(false, null);
+          const blob = new Blob([new Uint8Array([0])], { type: 'audio/webm' });
+          blob.fakeText = text;
+          resolve(await this._sarvamTranscribe(blob, lang, serial));
+        }, 10);
+      };
+      timer = setTimeout(take, 5);
     });
   }
 
@@ -1063,6 +1270,7 @@ class VoiceManager {
   }
 
   destroy() {
+    this._releaseStream();
     this.stopSpeaking();
     this._listenSerial++;
     if (this._activeSession) {

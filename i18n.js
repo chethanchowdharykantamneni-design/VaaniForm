@@ -617,6 +617,42 @@ const I18N = {
     te: 'Sarvam క్రెడిట్లు అయిపోయాయి. ఇప్పుడు పరికరం వాయిస్ వాడుతున్నాను.',
     en: 'Your Sarvam credits have run out, so the device voice is used for now.',
   },
+  sttHeading: { hi: 'आपकी बात समझना', te: 'మీ మాట అర్థం చేసుకోవడం', en: 'Understanding speech' },
+  sttLabel: { hi: 'बोली पहचानने वाला', te: 'మాట గుర్తించేది', en: 'Speech recognition' },
+  sttAuto: { hi: 'अपने-आप (Sarvam मिले तो वही)', te: 'ఆటోమేటిక్ (Sarvam ఉంటే అదే)', en: 'Automatic (Sarvam when available)' },
+  sttSarvam: { hi: 'Sarvam AI (भारतीय लहजे के लिए बेहतर)', te: 'Sarvam AI (భారతీయ యాసకు మెరుగు)', en: 'Sarvam AI (better with Indian accents)' },
+  sttDevice: { hi: 'इस डिवाइस का ब्राउज़र', te: 'ఈ పరికరం బ్రౌజర్', en: 'This device’s browser' },
+  sttStatusProxy: {
+    hi: '✓ Sarvam से समझ रहा हूँ (इस कंप्यूटर की .env वाली की से)। आधार, पैन और खाता नंबर डिवाइस ही सुनता है।',
+    te: '✓ Sarvam ద్వారా అర్థం చేసుకుంటున్నాను (ఈ కంప్యూటర్ .env కీతో). ఆధార్, పాన్, ఖాతా నంబర్లు పరికరమే వింటుంది.',
+    en: '✓ Using Sarvam (with the key from .env on this computer). Aadhaar, PAN and account numbers are heard by the device only.',
+  },
+  sttStatusKey: {
+    hi: '✓ सेटिंग में डाली गई की से Sarvam इस्तेमाल हो रहा है।',
+    te: '✓ సెట్టింగ్స్‌లో ఇచ్చిన కీతో Sarvam వాడుతున్నాను.',
+    en: '✓ Using Sarvam with the key pasted in Settings.',
+  },
+  sttStatusDevice: { hi: 'ब्राउज़र की पहचान इस्तेमाल हो रही है।', te: 'బ్రౌజర్ గుర్తింపు వాడుతున్నాను.', en: 'Using the browser’s own recognition.' },
+  sttStatusNone: {
+    hi: 'Sarvam उपलब्ध नहीं: ऐप को start.command से खोलें (.env में की होनी चाहिए), या ऊपर की डालें।',
+    te: 'Sarvam అందుబాటులో లేదు: యాప్‌ను start.command తో తెరవండి (.env లో కీ ఉండాలి), లేదా పైన కీ ఇవ్వండి.',
+    en: 'Sarvam is not available: open the app with start.command (with the key in .env), or paste a key above.',
+  },
+  sarvamProxyReady: {
+    hi: '✓ इस कंप्यूटर की .env वाली की इस्तेमाल हो रही है',
+    te: '✓ ఈ కంప్యూటర్ .env కీ వాడుతున్నాను',
+    en: '✓ Using the Sarvam key from .env on this computer',
+  },
+  sttFailed: {
+    hi: 'Sarvam अभी जवाब नहीं दे रहा, इसलिए ब्राउज़र आपकी बात सुन रहा है।',
+    te: 'Sarvam ఇప్పుడు స్పందించడం లేదు, అందుకే బ్రౌజర్ మీ మాట వింటోంది.',
+    en: 'Sarvam is not answering right now, so the browser is listening instead.',
+  },
+  sttBadKey: {
+    hi: 'Sarvam की स्वीकार नहीं हुई। .env में SARVAM_API_KEY जाँचें। तब तक ब्राउज़र सुनेगा।',
+    te: 'Sarvam కీ అంగీకరించబడలేదు. .env లో SARVAM_API_KEY చూడండి. అప్పటివరకు బ్రౌజర్ వింటుంది.',
+    en: 'The Sarvam key was not accepted. Check SARVAM_API_KEY in .env; the browser listens meanwhile.',
+  },
   voiceTest: { hi: 'आवाज़ सुनें', te: 'వాయిస్ వినండి', en: 'Try the voice' },
   aiHeading: { hi: 'फ़ॉर्म रीडर (AI)', te: 'ఫారం రీడర్ (AI)', en: 'Form reader (AI)' },
 

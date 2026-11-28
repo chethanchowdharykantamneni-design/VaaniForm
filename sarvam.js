@@ -5,12 +5,25 @@
 // Reply: { request_id, audios: [base64, …] } in the chosen codec.
 // Sarvam allows browser calls (CORS: Access-Control-Allow-Origin *).
 //
+// Two ways to reach Sarvam:
+//  1. The local proxy (server.mjs, started by start.command) adds the key from .env, so
+//     the key never reaches the browser. Used whenever /sarvam/status says ready.
+//  2. Directly, with a key pasted in Settings (when the app is not served by server.mjs).
+//
+// Speech to text: POST /speech-to-text, multipart { file, model: saaras:v4, mode, language_code },
+// reply { transcript, language_code, language_probability }. Max 30 s of audio per call.
+//
 // Privacy: only lines the app marks as not private are sent. Aadhaar, PAN and account
-// numbers are always spoken by the device's own voice.
+// numbers are always spoken and heard by the device itself.
 // With ?fakesarvam the calls are answered by window.fakeSarvam (for tests.html).
 
 const SARVAM = {
   url: 'https://api.sarvam.ai/text-to-speech',
+  sttUrl: 'https://api.sarvam.ai/speech-to-text',
+  proxyTts: '/sarvam/text-to-speech',
+  proxyStt: '/sarvam/speech-to-text',
+  sttModel: 'saaras:v4',
+  maxRecordMs: 25000,           // Sarvam's REST limit is 30 s; stop a little before
   model: 'bulbul:v3',
   maxChars: 2500,
   keyName: 'vaaniform.sarvamKey',
@@ -29,8 +42,34 @@ if (FAKE_SARVAM) {
   window.fakeSarvam = {
     requests: [],     // every request body sent
     played: [],       // every text played with the Sarvam voice
+    sttRequests: [],  // every speech-to-text request: { language_code, model, mode }
     fail: null,       // set to an HTTP status (e.g. 403) to make the next calls fail
+    sttFail: null,    // the same, for speech to text
   };
+}
+
+// ---------- The local proxy (server.mjs) ----------
+
+const sarvamProxy = { checked: false, ready: false };
+
+// Ask the local server once whether it holds a key. On file:// or a plain file server
+// this just fails quietly and the app uses a pasted key (or the device) instead.
+const sarvamProxyCheck = (async () => {
+  // Tests (scripted speech) never use the real proxy, so they cannot spend credits.
+  if (FAKE_SARVAM || window.fakeSpeech || !/^https?:$/.test(location.protocol)) { sarvamProxy.checked = true; return false; }
+  try {
+    const res = await fetch('/sarvam/status', { cache: 'no-store' });
+    const data = res.ok ? await res.json() : null;
+    sarvamProxy.ready = Boolean(data && data.ready);
+  } catch (e) {
+    sarvamProxy.ready = false;
+  }
+  sarvamProxy.checked = true;
+  return sarvamProxy.ready;
+})();
+
+function sarvamUsesProxy() {
+  return sarvamProxy.ready;
 }
 
 // ---------- Key: this tab only, unless the person asks to remember it ----------
@@ -55,7 +94,7 @@ function sarvamKeyRemembered() {
 }
 
 function sarvamReady() {
-  return Boolean(getSarvamKey());
+  return sarvamProxy.ready || Boolean(getSarvamKey());
 }
 
 function sarvamGender(speaker) {
@@ -114,18 +153,8 @@ function sarvamAudio(text, lang, prefs) {
       blob.fakeText = body.text;
       return blob;
     }
-    const key = getSarvamKey();
-    if (!key) throw new SarvamError('No Sarvam key', 0, 'no_key');
-    const res = await fetch(SARVAM.url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'api-subscription-key': key },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      let code = '';
-      try { code = ((await res.json()).error || {}).code || ''; } catch (e) { /* not JSON */ }
-      throw new SarvamError('Sarvam error ' + res.status, res.status, code);
-    }
+    const res = await sarvamPost(SARVAM.proxyTts, SARVAM.url, JSON.stringify(body), { 'content-type': 'application/json' });
+    if (!res.ok) throw await sarvamError(res);
     const data = await res.json();
     const parts = (data.audios || []).map(base64ToBytes);
     if (!parts.length) throw new SarvamError('Sarvam returned no audio', 200, 'empty');
@@ -139,7 +168,48 @@ function sarvamAudio(text, lang, prefs) {
   return job;
 }
 
+// POST to Sarvam through the proxy when it is ready, else directly with the pasted key.
+async function sarvamPost(proxyPath, directUrl, body, headers = {}) {
+  if (sarvamProxy.ready) return fetch(proxyPath, { method: 'POST', headers, body });
+  const key = getSarvamKey();
+  if (!key) throw new SarvamError('No Sarvam key', 0, 'no_key');
+  return fetch(directUrl, { method: 'POST', headers: { ...headers, 'api-subscription-key': key }, body });
+}
+
+async function sarvamError(res) {
+  let code = '';
+  try { code = ((await res.json()).error || {}).code || ''; } catch (e) { /* not JSON */ }
+  return new SarvamError('Sarvam error ' + res.status, res.status, code);
+}
+
+// ---------- Speech to text ----------
+
+// Transcribe one recorded answer. Returns { text, language }.
+async function sarvamTranscribe(blob, lang) {
+  const locale = { hi: 'hi-IN', te: 'te-IN', en: 'en-IN' }[lang] || 'unknown';
+  if (FAKE_SARVAM) {
+    window.fakeSarvam.sttRequests.push({ language_code: locale, model: SARVAM.sttModel, mode: 'transcribe', text: blob.fakeText || '' });
+    await new Promise((r) => setTimeout(r, 5));
+    if (window.fakeSarvam.sttFail) throw new SarvamError('Fake Sarvam STT error', window.fakeSarvam.sttFail);
+    return { text: blob.fakeText || '', language: locale };
+  }
+  const ext = /mp4|aac/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : /wav/.test(blob.type) ? 'wav' : 'webm';
+  const form = new FormData();
+  form.append('file', blob, 'answer.' + ext);
+  form.append('model', SARVAM.sttModel);
+  form.append('mode', 'transcribe');
+  form.append('language_code', locale);
+  const res = await sarvamPost(SARVAM.proxyStt, SARVAM.sttUrl, form);
+  if (!res.ok) throw await sarvamError(res);
+  const data = await res.json();
+  return { text: String(data.transcript || '').trim(), language: data.language_code || locale };
+}
+
 window.SARVAM = SARVAM;
+window.sarvamProxy = sarvamProxy;
+window.sarvamProxyCheck = sarvamProxyCheck;
+window.sarvamUsesProxy = sarvamUsesProxy;
+window.sarvamTranscribe = sarvamTranscribe;
 window.getSarvamKey = getSarvamKey;
 window.setSarvamKey = setSarvamKey;
 window.sarvamKeyRemembered = sarvamKeyRemembered;

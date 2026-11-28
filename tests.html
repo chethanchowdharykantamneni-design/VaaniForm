@@ -689,6 +689,47 @@
       return [];
     }, '&fakesarvam');
 
+    flow('Sarvam hears the answers; the Aadhaar answer is heard by the device only', async (app) => {
+      app.say('english', 'fill a paper form', 'sample', 'yes', 'yes', 'for me',
+        'Sita Devi', 'yes', 'yes', 'Rama Rao', 'yes', '15 August 1960', 'yes', 'female',
+        '9876543210', 'yes', '2345 6789 0123', 'yes');
+      start(app);
+      await waitFor(() => app.VF.state.paper && app.VF.state.paper.answers.aadhaar === '234567890123', 'the Aadhaar answer', 25000);
+      const fs = app.w.fakeSarvam;
+      const problems = [];
+      if (fs.sttRequests.length < 10) problems.push('only ' + fs.sttRequests.length + ' answers went to Sarvam');
+      if (fs.sttRequests.some((r) => /2345|6789|0123/.test(r.text))) problems.push('Aadhaar sent to Sarvam');
+      if (!fs.sttRequests.every((r) => r.model === 'saaras:v4' && r.mode === 'transcribe')) problems.push('bad request ' + JSON.stringify(fs.sttRequests[0]));
+      if (!fs.sttRequests.some((r) => r.language_code === 'en-IN')) problems.push('not asked in English');
+      if (app.fake.listens < 1) problems.push('the device did not hear the Aadhaar answer');
+      return problems;
+    }, '&fakesarvam');
+
+    flow('Sarvam refuses the key: the browser listens instead and says why', async (app) => {
+      app.w.fakeSarvam.sttFail = 403;
+      // The first answer goes to Sarvam (refused), then the browser hears it again.
+      app.say('english', 'english', 'bill');
+      start(app);
+      await waitFor(() => app.VF.state.spec.field === 'name', 'the name question');
+      await waitFor(() => $$(app, '#notice').textContent.includes('SARVAM_API_KEY'), 'the notice');
+      const problems = [];
+      if (app.w.fakeSarvam.sttRequests.length !== 1) problems.push('kept trying Sarvam: ' + app.w.fakeSarvam.sttRequests.length);
+      if (app.fake.listens < 2) problems.push('browser did not take over');
+      return problems;
+    }, '&fakesarvam');
+
+    flow('speech recognition can be set to the device only', async (app) => {
+      $$(app, '#btn-settings').click();
+      const sel = $$(app, '#stt-engine');
+      sel.value = 'device';
+      sel.dispatchEvent(new Event('change'));
+      $$(app, '#settings').close();
+      app.say('english', 'bill');
+      start(app);
+      await waitFor(() => app.VF.state.spec.field === 'name', 'the name question');
+      return app.w.fakeSarvam.sttRequests.length ? ['Sarvam used: ' + app.w.fakeSarvam.sttRequests.length] : [];
+    }, '&fakesarvam');
+
     (async () => {
       for (const f of flows) {
         let problems;

@@ -330,8 +330,8 @@ const voicePrefs = getVoicePrefs();
 if (params.get('voice') === 'on') voicePrefs.on = true;
 if (params.get('voice') === 'off') voicePrefs.on = false;
 function saveVoicePrefs() {
-  const { on, rate, pitch, volume, voices, style, engine, speaker } = voicePrefs;
-  setVoicePrefs({ on, rate, pitch, volume, voices, style, engine, speaker });
+  const { on, rate, pitch, volume, voices, style, engine, speaker, stt } = voicePrefs;
+  setVoicePrefs({ on, rate, pitch, volume, voices, style, engine, speaker, stt });
 }
 
 const micManager = new MicPermissionManager();
@@ -372,6 +372,16 @@ const voiceManager = new VoiceManager({
     afterSpeaking = null;
     state.cycle = false;
     updateMicStatus();
+  },
+  onSttProcessing: (on) => {
+    state.sttBusy = on;
+    updateMicStatus();
+  },
+  onSttError: (err) => {
+    const key = err && (err.status === 401 || err.status === 403) ? 'sttBadKey'
+      : err && err.status === 402 ? 'sarvamNoCredits' : 'sttFailed';
+    ttsNoticeKey = key;
+    showNotice(t(key));
   },
   onTtsError: (err) => {
     if (toldTtsError) return;
@@ -425,7 +435,7 @@ function micState() {
   if (micManager.isDenied()) return MIC_STATES.PERMISSION_DENIED;
   if (!state.micAvailable) return MIC_STATES.UNAVAILABLE;
   if (state.listening) return 'listening';
-  if (state.kind === 'busy') return 'processing';
+  if (state.kind === 'busy' || state.sttBusy) return 'processing';
   if (state.speaking) return 'speaking';
   if (state.flash) return state.flash;
   return 'idle';
@@ -554,6 +564,7 @@ async function listenNow() {
     lang,
     digits: kind === 'value' && spec.digits ? spec.digits : 0,
     free: kind === 'ai',
+    private: Boolean(spec.sensitive),   // Aadhaar, PAN, account numbers: heard by the device only
   });
   if (run !== flowRun) return;
   if (res.status === 'nothing' || res.status === 'error') { failedTry(); return; }
@@ -1972,6 +1983,11 @@ function updateStaticLabels() {
   $('voice-engine').querySelector('[value="device"]').textContent = L('engineDevice');
   $('voice-engine').querySelector('[value="sarvam"]').textContent = L('engineSarvam');
   $('sarvam-key-label').textContent = L('sarvamKeyLabel');
+  $('stt-heading').textContent = L('sttHeading');
+  $('stt-label').textContent = L('sttLabel');
+  $('stt-engine').querySelector('[value="auto"]').textContent = L('sttAuto');
+  $('stt-engine').querySelector('[value="sarvam"]').textContent = L('sttSarvam');
+  $('stt-engine').querySelector('[value="device"]').textContent = L('sttDevice');
   $('sarvam-remember-label').textContent = L('sarvamRemember');
   $('sarvam-key-save').textContent = L('aiKeySave');
   $('sarvam-key-clear').textContent = L('aiKeyClear');
@@ -2583,15 +2599,34 @@ $('voice-style').addEventListener('change', (e) => {
 });
 // ---------- Natural voice (Sarvam AI) ----------
 
+// Where the Sarvam key comes from: the local proxy (.env), a pasted key, or nowhere.
+function sarvamKeySource() {
+  if (sarvamUsesProxy()) return 'proxy';
+  return getSarvamKey() ? 'pasted' : 'none';
+}
+
+function fillSttSettings() {
+  $('stt-engine').value = voicePrefs.stt || 'auto';
+  const source = sarvamKeySource();
+  const usingSarvam = voiceManager.useSarvamStt(false);
+  $('stt-status').textContent = usingSarvam
+    ? t(source === 'proxy' ? 'sttStatusProxy' : 'sttStatusKey')
+    : t(voicePrefs.stt === 'device' ? 'sttStatusDevice' : 'sttStatusNone');
+  $('stt-status').classList.toggle('ok', usingSarvam);
+}
+
 function fillSarvamSettings() {
+  fillSttSettings();
   const sarvam = voicePrefs.engine === 'sarvam';
   $('voice-engine').value = sarvam ? 'sarvam' : 'device';
   $('sarvam-box').hidden = !sarvam;
   $('device-voice-box').hidden = sarvam;
   if (!sarvam) return;
   const ready = sarvamReady();
-  $('sarvam-status').textContent = t(ready ? 'sarvamReady' : 'sarvamNeedKey');
+  const proxy = sarvamUsesProxy();
+  $('sarvam-status').textContent = t(proxy ? 'sarvamProxyReady' : ready ? 'sarvamReady' : 'sarvamNeedKey');
   $('sarvam-status').classList.toggle('ok', ready);
+  $('sarvam-key-fields').hidden = proxy;   // the .env key is used: nothing to paste
   $('sarvam-remember').checked = sarvamKeyRemembered();
   const sel = $('sarvam-speaker');
   const current = sarvamSpeakerFor(voicePrefs);
@@ -2616,6 +2651,13 @@ function previewVoice() {
   speak([S(state.lang ? 'askName' : 'askLanguage')], { force: true });
 }
 
+$('stt-engine').addEventListener('change', (e) => {
+  voicePrefs.stt = ['auto', 'sarvam', 'device'].includes(e.target.value) ? e.target.value : 'auto';
+  ttsNoticeKey = '';
+  showNotice('');
+  saveVoicePrefs();
+  fillSttSettings();
+});
 $('voice-engine').addEventListener('change', (e) => {
   voicePrefs.engine = e.target.value === 'sarvam' ? 'sarvam' : 'device';
   toldTtsError = false;

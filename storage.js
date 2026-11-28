@@ -109,7 +109,7 @@ function deleteSavedDetail(key) {
 // Silent by default: messages are shown, not read aloud, until the person turns the voice on.
 
 // rate 0.95 sounds natural; slower made voices sound dragged out.
-const VOICE_DEFAULTS = { on: false, rate: 0.95, pitch: 1, volume: 0.8, voices: {}, style: 'auto', engine: 'device', speaker: '', version: 2 };
+const VOICE_DEFAULTS = { on: false, rate: 0.95, pitch: 1, volume: 0.8, voices: {}, style: 'auto', engine: 'device', speaker: '', stt: 'auto', version: 2 };
 const VOICE_STYLES = new Set(['auto', 'female', 'male']);
 
 function getVoicePrefs() {
@@ -122,6 +122,7 @@ function getVoicePrefs() {
   merged.voices = merged.voices && typeof merged.voices === 'object' ? merged.voices : {};
   merged.style = VOICE_STYLES.has(merged.style) ? merged.style : 'auto';
   merged.engine = merged.engine === 'sarvam' ? 'sarvam' : 'device';
+  merged.stt = ['auto', 'sarvam', 'device'].includes(merged.stt) ? merged.stt : 'auto';
   merged.speaker = typeof merged.speaker === 'string' ? merged.speaker : '';
   // Saved before version 2: the old slow default (0.85) and the first-listed voice.
   // Move to the smoother defaults unless the person changed them.
@@ -135,7 +136,7 @@ function getVoicePrefs() {
 
 function setVoicePrefs(prefs) {
   if (!prefs || typeof prefs !== 'object') return;
-  const { on, rate, pitch, volume, voices, style, engine, speaker } = prefs;
+  const { on, rate, pitch, volume, voices, style, engine, speaker, stt } = prefs;
   storeSet('voice', {
     on: Boolean(on),
     rate: Number(rate) || VOICE_DEFAULTS.rate,
@@ -144,6 +145,7 @@ function setVoicePrefs(prefs) {
     voices: voices && typeof voices === 'object' ? voices : {},
     style: VOICE_STYLES.has(style) ? style : 'auto',
     engine: engine === 'sarvam' ? 'sarvam' : 'device',
+    stt: ['auto', 'sarvam', 'device'].includes(stt) ? stt : 'auto',
     speaker: typeof speaker === 'string' ? speaker : '',
     version: 2,
   });

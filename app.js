@@ -330,8 +330,8 @@ const voicePrefs = getVoicePrefs();
 if (params.get('voice') === 'on') voicePrefs.on = true;
 if (params.get('voice') === 'off') voicePrefs.on = false;
 function saveVoicePrefs() {
-  const { on, rate, pitch, volume, voices } = voicePrefs;
-  setVoicePrefs({ on, rate, pitch, volume, voices });
+  const { on, rate, pitch, volume, voices, style, engine, speaker } = voicePrefs;
+  setVoicePrefs({ on, rate, pitch, volume, voices, style, engine, speaker });
 }
 
 const micManager = new MicPermissionManager();
@@ -373,10 +373,21 @@ const voiceManager = new VoiceManager({
     state.cycle = false;
     updateMicStatus();
   },
+  onTtsError: (err) => {
+    if (toldTtsError) return;
+    toldTtsError = true;
+    const key = err && (err.status === 401 || err.status === 403) ? 'sarvamBadKey'
+      : err && err.status === 402 ? 'sarvamNoCredits' : 'sarvamFailed';
+    ttsNoticeKey = key;
+    showNotice(t(key));
+  },
 });
+let toldTtsError = false;
+let ttsNoticeKey = '';   // a natural-voice problem stays on screen until the settings change
 
 const voicesFor = (code) => voiceManager.voicesFor(code);
-const speak = (lines, opts) => voiceManager.speak(lines, opts);
+// Lines without a language are in the speaking language (not English).
+const speak = (lines, opts) => voiceManager.speak((lines || []).map((l) => (l && !l.lang ? { ...l, lang: SL() } : l)), opts);
 const stopSpeaking = () => voiceManager.stopSpeaking();
 
 micManager.subscribe((micSt, permSt) => {
@@ -516,7 +527,7 @@ async function present(kind, spec, { before = [], instead = null } = {}) {
   state.typed = '';
   const lines = instead || (spec.ask ? spec.ask() : []);
   state.view = { feedback: before, lines };
-  if (state.micAvailable) showNotice('');
+  if (state.micAvailable) showNotice(ttsNoticeKey ? t(ttsNoticeKey) : '');
   render();
   await stopPromise;
   if (run !== flowRun) return;
@@ -761,7 +772,7 @@ function addSpellItem(item) {
   state.spellBuffer += item;
   if (spec.maxLen && state.spellBuffer.length >= spec.maxLen) { finishSpell(); return; }
   if (item === ' ') echoSpell(S('spellSpace'));
-  else if (/\d/.test(item)) echoSpell(mk(I18N.digitWords[SL()][Number(item)], spec.sensitive ? 'X' : item, spec.sensitive ? 'X' : item));
+  else if (/\d/.test(item)) echoSpell({ ...mk(I18N.digitWords[SL()][Number(item)], spec.sensitive ? 'X' : item, spec.sensitive ? 'X' : item), private: Boolean(spec.sensitive) });
   else echoSpell(mk(item, item, item));
 }
 
@@ -859,7 +870,17 @@ function chooseLanguage(lang) {
 
 // ---------- 3. Home ----------
 
+// Opened as a file (file://): the browser forgets the microphone "Allow" every time.
+// Say so once, with the fix.
+let toldFileOrigin = false;
+function fileOriginTip() {
+  if (location.protocol !== 'file:' || toldFileOrigin) return [];
+  toldFileOrigin = true;
+  return [S('fileOriginTip')];
+}
+
 function greet(before = []) {
+  before = [...fileOriginTip(), ...before];
   transitionTo(APP_STATES.HOME);
   state.history = [];
   checkpoint('task', greet);
@@ -922,9 +943,9 @@ function openBill() {
 }
 
 // The answer card: label and the recognised answer, then "Yes, that's correct" / "No, change it".
-function confirmText({ field, label, spoken, shown, low, before = [], onYes, onNo }) {
+function confirmText({ field, label, spoken, shown, low, before = [], onYes, onNo, isPrivate = false }) {
   const q = (lang) => (low ? fl('didYouSay', { value: shown }, lang) : tl('isRight', lang));
-  const line = mk(low ? fl('didYouSay', { value: spoken }, SL()) : spoken + '. ' + tl('isRight', SL()), q(DL()), q(SL()));
+  const line = { ...mk(low ? fl('didYouSay', { value: spoken }, SL()) : spoken + '. ' + tl('isRight', SL()), q(DL()), q(SL())), private: isPrivate };
   present('confirm', {
     field, qLabel: label, answer: { label, value: shown }, yesLabel: 'yesCorrect', noLabel: 'noChange',
     ask: () => [line], onYes, onNo, help: 'helpConfirm',
@@ -932,14 +953,15 @@ function confirmText({ field, label, spoken, shown, low, before = [], onYes, onN
 }
 
 // Read a number back one digit at a time (aloud), then ask "Is this right?".
-function confirmDigits({ field, label, digits, low, before = [], onYes, onNo, shown }) {
+function confirmDigits({ field, label, digits, low, before = [], onYes, onNo, shown, isPrivate = false }) {
   const display = shown || groupDigits(digits);
   const question = (lang) => (low ? fl('didYouSay', { value: display }, lang) : tl('isRight', lang));
   present('confirm', {
     field, qLabel: label, answer: { label, value: display, digits: true }, yesLabel: 'yesCorrect', noLabel: 'noChange',
     ask: () => [
-      mk(tl('iHeard', SL()), '', ''),
-      ...digits.split('').map((d) => mk(I18N.digitWords[SL()][Number(d)], '', '')),
+      // One flowing sentence, digits separated by commas: "I heard: nine, eight, seven…"
+      // Aadhaar, PAN and account numbers: private, so never sent to a cloud voice.
+      { ...mk(tl('iHeard', SL()) + ' ' + digits.split('').map((d) => I18N.digitWords[SL()][Number(d)]).join(', ') + '.', '', ''), private: isPrivate },
       mk(question(SL()), question(DL()), question(SL())),
     ],
     onYes,
@@ -1813,8 +1835,8 @@ function takeFieldValue(i, raw, low) {
     if (rejected(f.id) >= 2) offerSpell(spell, () => askFieldValue(i, [S('okay')]));
     else askFieldValue(i, [S('okay')]);
   };
-  if (digitsReadBack) confirmDigits({ field: f.id, label, digits: value, low, onYes, onNo, shown: shownNow });
-  else confirmText({ field: f.id, label, spoken, shown: shownNow, low, onYes, onNo });
+  if (digitsReadBack) confirmDigits({ field: f.id, label, digits: value, low, onYes, onNo, shown: shownNow, isPrivate: isSensitive(f) });
+  else confirmText({ field: f.id, label, spoken, shown: shownNow, low, onYes, onNo, isPrivate: isSensitive(f) });
 }
 
 // ---------- 12. The completed form ----------
@@ -1945,6 +1967,21 @@ function updateStaticLabels() {
   $('voice-heading').textContent = L('voiceHeading');
   $('voice-on-label').textContent = L('voiceReadAloud');
   $('voice-select-label').textContent = L('voiceChoice');
+  $('voice-style-label').textContent = L('voiceStyle');
+  $('voice-engine-label').textContent = L('voiceEngine');
+  $('voice-engine').querySelector('[value="device"]').textContent = L('engineDevice');
+  $('voice-engine').querySelector('[value="sarvam"]').textContent = L('engineSarvam');
+  $('sarvam-key-label').textContent = L('sarvamKeyLabel');
+  $('sarvam-remember-label').textContent = L('sarvamRemember');
+  $('sarvam-key-save').textContent = L('aiKeySave');
+  $('sarvam-key-clear').textContent = L('aiKeyClear');
+  $('sarvam-speaker-label').textContent = L('sarvamSpeaker');
+  $('sarvam-get-key').textContent = L('sarvamGetKey');
+  $('sarvam-privacy').textContent = L('sarvamPrivacy');
+  $('voice-style').querySelector('[value="auto"]').textContent = L('styleAuto');
+  $('voice-style').querySelector('[value="female"]').textContent = L('styleFemale');
+  $('voice-style').querySelector('[value="male"]').textContent = L('styleMale');
+  $('voice-tip').textContent = L('voiceMacTip');
   $('voice-rate-label').textContent = L('voiceSpeed');
   $('voice-pitch-label').textContent = L('voicePitch');
   $('voice-volume-label').textContent = L('voiceVolume');
@@ -2509,13 +2546,22 @@ function fillVoiceSettings() {
   def.value = '';
   def.textContent = t('voiceDefault');
   sel.append(def);
+  const best = voicesFor(code)[0];
+  if (best) def.textContent = t('voiceAutoBest') + ' — ' + best.name;
   for (const v of voicesFor(code)) {
     const o = document.createElement('option');
     o.value = v.name;
-    o.textContent = v.name + (v.localService ? '' : ' ☁');
+    const gender = voiceGender(v);
+    o.textContent = (isSmoothVoice(v) ? '⭐ ' : '') + v.name
+      + (gender === 'female' ? ' · ' + t('styleFemaleShort') : gender === 'male' ? ' · ' + t('styleMaleShort') : '')
+      + (v.localService ? '' : ' ☁');
     sel.append(o);
   }
   sel.value = voicePrefs.voices[code] || '';
+  $('voice-style').value = voicePrefs.style || 'auto';
+  fillSarvamSettings();
+  // No smooth voice for this language on this device: say how to get one.
+  $('voice-tip').hidden = voicesFor(code).some(isSmoothVoice);
   $('voice-on').checked = voicePrefs.on;
   for (const k of ['rate', 'pitch', 'volume']) {
     $('voice-' + k).value = voicePrefs[k];
@@ -2525,6 +2571,84 @@ function fillVoiceSettings() {
 
 $('btn-sound').addEventListener('click', () => setVoiceOn(!voicePrefs.on));
 $('voice-on').addEventListener('change', (e) => setVoiceOn(e.target.checked));
+$('voice-style').addEventListener('change', (e) => {
+  voicePrefs.style = e.target.value;
+  // A new style means "pick for me again" in every language, and for the Sarvam speaker.
+  voicePrefs.voices = {};
+  voicePrefs.speaker = '';
+  saveVoicePrefs();
+  fillVoiceSettings();
+  stopListening();
+  speak([S(state.lang ? 'askName' : 'askLanguage')], { force: true });
+});
+// ---------- Natural voice (Sarvam AI) ----------
+
+function fillSarvamSettings() {
+  const sarvam = voicePrefs.engine === 'sarvam';
+  $('voice-engine').value = sarvam ? 'sarvam' : 'device';
+  $('sarvam-box').hidden = !sarvam;
+  $('device-voice-box').hidden = sarvam;
+  if (!sarvam) return;
+  const ready = sarvamReady();
+  $('sarvam-status').textContent = t(ready ? 'sarvamReady' : 'sarvamNeedKey');
+  $('sarvam-status').classList.toggle('ok', ready);
+  $('sarvam-remember').checked = sarvamKeyRemembered();
+  const sel = $('sarvam-speaker');
+  const current = sarvamSpeakerFor(voicePrefs);
+  sel.textContent = '';
+  const groups = voicePrefs.style === 'male' ? ['male', 'female'] : ['female', 'male'];
+  for (const g of groups) {
+    const og = document.createElement('optgroup');
+    og.label = t(g === 'female' ? 'styleFemale' : 'styleMale');
+    for (const name of SARVAM.speakers[g]) {
+      const o = document.createElement('option');
+      o.value = name;
+      o.textContent = name.charAt(0).toUpperCase() + name.slice(1);
+      og.append(o);
+    }
+    sel.append(og);
+  }
+  sel.value = current;
+}
+
+function previewVoice() {
+  stopListening();
+  speak([S(state.lang ? 'askName' : 'askLanguage')], { force: true });
+}
+
+$('voice-engine').addEventListener('change', (e) => {
+  voicePrefs.engine = e.target.value === 'sarvam' ? 'sarvam' : 'device';
+  toldTtsError = false;
+  ttsNoticeKey = '';
+  showNotice('');
+  saveVoicePrefs();
+  fillVoiceSettings();
+  if (voicePrefs.engine === 'device' || sarvamReady()) previewVoice();
+});
+$('sarvam-key-save').addEventListener('click', () => {
+  setSarvamKey($('sarvam-key').value, $('sarvam-remember').checked);
+  $('sarvam-key').value = '';
+  toldTtsError = false;
+  ttsNoticeKey = '';
+  showNotice('');
+  fillVoiceSettings();
+  if (sarvamReady()) previewVoice();
+});
+$('sarvam-key-clear').addEventListener('click', () => {
+  setSarvamKey('', false);
+  $('sarvam-key').value = '';
+  fillVoiceSettings();
+});
+$('sarvam-remember').addEventListener('change', (e) => {
+  const key = getSarvamKey();
+  if (key) setSarvamKey(key, e.target.checked);
+});
+$('sarvam-speaker').addEventListener('change', (e) => {
+  voicePrefs.speaker = e.target.value;
+  saveVoicePrefs();
+  previewVoice();
+});
+
 $('voice-select').addEventListener('change', (e) => {
   voicePrefs.voices[I18N.speechCode[SL()]] = e.target.value;
   saveVoicePrefs();

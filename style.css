@@ -778,3 +778,10 @@ button { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-colo
 
 /* Box names come in sentence case ("date of birth"); show them as labels. */
 .q-label::first-letter, .answer-label::first-letter, .fc-name::first-letter { text-transform: uppercase; }
+
+.voice-tip { margin: 6px 0 4px; padding: 10px 12px; background: var(--primary-soft); border-radius: 12px; font-size: 0.9rem; color: var(--primary-dark); }
+
+.sarvam-box { margin: 6px 0 10px; padding: 12px; background: var(--bg); border: 2px solid var(--line); border-radius: 14px; }
+.sarvam-status { margin: 0 0 6px; font-weight: 700; color: var(--primary-dark); }
+.sarvam-status.ok { color: var(--success); }
+.sarvam-box a { color: var(--primary); font-weight: 600; }

@@ -19,6 +19,69 @@ const VOICE_LOCALES = {
   en: 'en-IN',
 };
 
+// Some browsers do not remember a microphone "Allow" between recognition sessions:
+// Chrome for pages opened as files (file://), and Safari / iOS. Starting a new
+// SpeechRecognition for every question then shows the permission prompt again and
+// again. In those browsers VaniForm keeps ONE continuous session running and hands
+// its results to whichever question is waiting ("keep-alive" mode).
+// ?keepalive / ?nokeepalive force it on or off (tests, debugging).
+function permissionIsRemembered() {
+  const p = new URLSearchParams(location.search);
+  if (p.has('keepalive')) return false;
+  if (p.has('nokeepalive')) return true;
+  if (location.protocol === 'file:') return false;
+  const ua = navigator.userAgent || '';
+  const appleWebKit = /iPhone|iPad|iPod/.test(ua)
+    || (/Safari\//.test(ua) && !/Chrome\/|Chromium\/|CriOS\/|Edg\/|OPR\/|Android/.test(ua));
+  return !appleWebKit;
+}
+
+// ---------- Choosing a pleasant voice ----------
+// Browsers list many voices; some are robotic or novelty voices. Score each one and
+// use the smoothest for the language, honouring the person's style choice
+// ('auto' | 'female' | 'male').
+
+const NOVELTY_VOICE_RE = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Fred|Good News|Jester|Junior|Kathy|Organ|Ralph|Superstar|Trinoids|Whisper|Wobble|Zarvox)\b/i;
+// Apple's older "Eloquence" voices: understandable but flat.
+const FLAT_VOICE_RE = /^(Eddy|Flo|Reed|Rocko|Sandy|Shelley|Grandma|Grandpa)\b/i;
+const FEMALE_VOICE_RE = /female|lekha|kiyara|geeta|veena|isha|neerja|swara|shruti|aditi|raveena|priya|kajal|heera|samantha|karen|moira|tessa|serena|fiona|victoria|allison|\bava\b|susan|zoe|nicky|kate|sandy|shelley|flo\b|grandma|google हिन्दी|google తెలుగు/i;
+const MALE_VOICE_RE = /\bmale\b|rishi|neel|madhur|hemant|prabhat|ravi\b|aarav|daniel|aaron|arthur|oliver|\btom\b|\balex\b|eddy|reed|rocko|grandpa|thomas|google uk english male/i;
+
+function voiceGender(v) {
+  const n = (v && v.name) || '';
+  if (FEMALE_VOICE_RE.test(n)) return 'female';
+  if (MALE_VOICE_RE.test(n)) return 'male';
+  return 'unknown';
+}
+
+// Higher is smoother. -Infinity: not this language.
+function voiceScore(v, code, style = 'auto') {
+  const lang = (v.lang || '').replace('_', '-');
+  let score;
+  if (lang === code) score = 100;
+  else if (lang.slice(0, 2) === code.slice(0, 2)) score = 60;
+  else return -Infinity;
+  const n = v.name || '';
+  if (/premium/i.test(n)) score += 60;
+  else if (/enhanced|neural|natural|wavenet|studio|siri/i.test(n)) score += 45;
+  else if (/^google\b/i.test(n)) score += 35;          // Chrome's online voices are smooth
+  else if (/microsoft/i.test(n) && /online/i.test(n)) score += 40;
+  if (NOVELTY_VOICE_RE.test(n)) score -= 200;
+  else if (FLAT_VOICE_RE.test(n)) score -= 25;
+  if (style === 'female' || style === 'male') {
+    const g = voiceGender(v);
+    if (g === style) score += 30;
+    else if (g !== 'unknown') score -= 30;
+  }
+  return score;
+}
+
+// "Smooth" badge in the voice list.
+function isSmoothVoice(v) {
+  return /premium|enhanced|neural|natural|wavenet|studio|siri|^google\b/i.test(v.name || '')
+    || (/microsoft/i.test(v.name || '') && /online/i.test(v.name || ''));
+}
+
 class MicPermissionManager {
   constructor() {
     this.permissionState = MIC_STATES.PERMISSION_NOT_REQUESTED;
@@ -163,6 +226,13 @@ class MicPermissionManager {
         return this.permissionState;
       }
 
+      // Where the browser does not remember the grant, a getUserMedia() check would just be
+      // an extra prompt before the recognition session's own prompt. Skip it.
+      if (!permissionIsRemembered()) {
+        this.markGranted();
+        return this.permissionState;
+      }
+
       if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
         let stream = null;
         try {
@@ -253,9 +323,32 @@ class MicPermissionManager {
   }
 }
 
+// Join neighbouring lines in the same language into one utterance, so the voice
+// flows ("I heard: nine, eight, seven… Is this right?") instead of stopping and
+// starting between short pieces.
+function mergeLines(lines) {
+  const out = [];
+  for (const l of lines || []) {
+    if (!l || !l.say) continue;
+    const lang = l.lang || 'en';
+    const isPrivate = Boolean(l.private);
+    const last = out[out.length - 1];
+    if (last && last.lang === lang && last.private === isPrivate) {
+      const sep = /[.!?।,:;…]$/.test(last.say.trim()) ? ' ' : '. ';
+      last.say = last.say.trim() + sep + l.say.trim();
+    } else {
+      out.push({ say: l.say.trim(), lang, private: isPrivate });
+    }
+  }
+  return out;
+}
+
 class VoiceManager {
-  constructor({ micManager, getPrefs, getConfig, onListeningChange, onSpeakingChange, onCaption, onLiveTranscript, onVisibilityPause }) {
+  constructor({ micManager, getPrefs, getConfig, onListeningChange, onSpeakingChange, onCaption, onLiveTranscript, onVisibilityPause, onTtsError }) {
     this.mic = micManager || new MicPermissionManager();
+    this.onTtsError = onTtsError || (() => {});
+    this._audio = null;          // the Sarvam clip playing now
+    this._audioDone = null;      // resolves it early when speech is stopped
     this.getPrefs = getPrefs || (() => ({ on: false, rate: 0.85, pitch: 1, volume: 0.7, voices: {} }));
     this.getConfig = getConfig || (() => ({ silenceMs: 6000, idleMs: 2500 }));
     this.onListeningChange = onListeningChange || (() => {});
@@ -282,12 +375,19 @@ class VoiceManager {
     this._listenSerial = 0;
     this._endWaiters = [];
     this.recognitionCreations = 0;
+    this.recognitionStarts = 0;
+
+    // Keep-alive: one continuous session reused across questions.
+    this.keepAlive = !permissionIsRemembered();
+    this._kaLocale = null;      // locale of the running keep-alive session
+    this._kaResultCount = 0;    // results seen so far in that session
 
     this._onVisibilityChange = () => {
       if (document.hidden) {
         const wasActive = this.listening || this.speaking;
         this.stopListening();
         this.stopSpeaking();
+        this._shutdownKeepAlive();   // never leave the microphone on in a hidden tab
         if (wasActive) this.onVisibilityPause();
       }
     };
@@ -298,15 +398,18 @@ class VoiceManager {
     return VOICE_LOCALES[lang] || 'en-IN';
   }
 
+  // Voices for a language, smoothest first (novelty voices left out).
   voicesFor(code) {
     if (!this.synth) return [];
-    const prefix = code.slice(0, 2);
-    return this.synth.getVoices().filter((v) => {
-      const l = v.lang.replace('_', '-');
-      return l === code || l.startsWith(prefix);
-    });
+    const style = this.getPrefs().style || 'auto';
+    return this.synth.getVoices()
+      .map((v) => ({ v, s: voiceScore(v, code, style) }))
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s)
+      .map((x) => x.v);
   }
 
+  // The person's chosen voice, else the smoothest one for the language and style.
   pickVoice(code) {
     if (!this.synth) return null;
     const voices = this.synth.getVoices();
@@ -316,10 +419,7 @@ class VoiceManager {
       const v = voices.find((x) => x.name === chosen);
       if (v) return v;
     }
-    const prefix = code.slice(0, 2);
-    return voices.find((v) => v.lang.replace('_', '-') === code)
-      || voices.find((v) => v.lang.replace('_', '-').startsWith(prefix))
-      || null;
+    return this.voicesFor(code)[0] || null;
   }
 
   speakOne(text, lang) {
@@ -378,12 +478,27 @@ class VoiceManager {
       this.onCaption('', null);
       return 'ok';
     }
+    this._stopAudio();
     this._setSpeaking(true);
     let outcome = 'ok';
-    for (const l of lines || []) {
+    const merged = mergeLines(lines);
+    // Natural voice: ask Sarvam for every line at once (in parallel), then play them in
+    // order. Private lines (Aadhaar, PAN, account numbers) never go to Sarvam.
+    const useSarvam = prefs.engine === 'sarvam' && typeof window.sarvamReady === 'function' && window.sarvamReady();
+    const clips = merged.map((l) => (useSarvam && !l.private
+      ? window.sarvamAudio(l.say, l.lang, prefs).catch((err) => { this.onTtsError(err); return null; })
+      : null));
+    for (let k = 0; k < merged.length; k++) {
+      const l = merged[k];
       if (run !== this._speakRun) { outcome = 'cancelled'; break; }
-      if (!l || !l.say) continue;
-      const result = await this.speakOne(l.say, l.lang || 'en');
+      let result = null;
+      if (clips[k]) {
+        const blob = await clips[k];
+        if (run !== this._speakRun) { outcome = 'cancelled'; break; }
+        if (blob) result = await this._playClip(blob, l.say, l.lang);
+      }
+      // No clip, or it could not play: the device voice says it instead.
+      if (result === null || result === 'error') result = await this.speakOne(l.say, l.lang || 'en');
       if (result === 'not-allowed') { outcome = 'blocked'; break; }
       if (result === 'interrupted' || result === 'canceled') { outcome = 'cancelled'; break; }
     }
@@ -396,8 +511,50 @@ class VoiceManager {
     return outcome;
   }
 
+  // Play one Sarvam clip. Resolves 'ok', 'interrupted' (stopped) or 'error'.
+  _playClip(blob, text, lang) {
+    return new Promise((resolve) => {
+      this.onCaption(text, lang || 'en');
+      let finished = false;
+      let watchdog = null;
+      const done = (result) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(watchdog);
+        if (this._audioDone === done) this._audioDone = null;
+        if (this._audio && this._audio.__blobUrl) URL.revokeObjectURL(this._audio.__blobUrl);
+        this._audio = null;
+        resolve(result);
+      };
+      this._audioDone = done;
+      if (window.fakeSarvam) {
+        // Tests: "play" the clip without sound.
+        window.fakeSarvam.played.push(blob.fakeText || text);
+        watchdog = setTimeout(() => done('ok'), 5);
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.__blobUrl = url;
+      this._audio = audio;
+      audio.onended = () => done('ok');
+      audio.onerror = () => done('error');
+      watchdog = setTimeout(() => done('ok'), Math.max(8000, String(text).length * 250));
+      const p = audio.play();
+      if (p && p.catch) p.catch(() => done('error'));   // e.g. autoplay blocked: fall back
+    });
+  }
+
+  _stopAudio() {
+    if (this._audio) {
+      try { this._audio.pause(); } catch (e) { /* ignore */ }
+    }
+    if (this._audioDone) this._audioDone('interrupted');
+  }
+
   stopSpeaking() {
     this._speakRun++;
+    this._stopAudio();
     if (this.synth) {
       try { this.synth.cancel(); } catch (e) { /* ignore */ }
     }
@@ -420,6 +577,7 @@ class VoiceManager {
     this.recognitionCreations++;
 
     rec.onstart = () => {
+      if (this.keepAlive) { this._kaOnStart(); return; }
       const s = this._activeSession;
       if (!s) return;
       this._recLifecycle = 'listening';
@@ -436,6 +594,7 @@ class VoiceManager {
     };
 
     rec.onresult = (event) => {
+      if (this.keepAlive) { this._kaOnResult(event); return; }
       const s = this._activeSession;
       if (!s) return;
       s.heardSomething = true;
@@ -480,6 +639,7 @@ class VoiceManager {
     };
 
     rec.onerror = (event) => {
+      if (this.keepAlive) { this._kaOnError(event); return; }
       const s = this._activeSession;
       const e = event && event.error;
       if (e === 'not-allowed' || e === 'service-not-allowed') {
@@ -500,6 +660,7 @@ class VoiceManager {
     };
 
     rec.onend = () => {
+      if (this.keepAlive) { this._kaOnEnd(); return; }
       const s = this._activeSession;
       this._recLifecycle = 'idle';
       this._activeSession = null;
@@ -598,6 +759,14 @@ class VoiceManager {
 
   async stopListening() {
     this._listenSerial++;
+    if (this.keepAlive) {
+      // Detach the waiting question; the session itself keeps running (no new prompt).
+      const s = this._activeSession;
+      if (s) this._kaResolve(s, { status: 'cancelled' });
+      this._setListening(false, null);
+      if (this.mic.isAvailable()) this.mic.setActivity(MIC_STATES.STOPPED);
+      return;
+    }
     if (this._activeSession) {
       this._activeSession.problem = 'cancelled';
       this._abortActive();
@@ -620,6 +789,8 @@ class VoiceManager {
     if (serial !== this._listenSerial) return { status: 'cancelled' };
     if (perm === MIC_STATES.PERMISSION_DENIED) return { status: 'blocked' };
     if (perm === MIC_STATES.UNAVAILABLE) return { status: 'unavailable' };
+
+    if (this.keepAlive) return this._kaListen({ serial, lang, digits });
 
     // Wait for any prior recognition session to finish before starting a new one.
     if (this._recLifecycle !== 'idle' || this._activeSession) {
@@ -665,6 +836,7 @@ class VoiceManager {
       rec.interimResults = continuous;
 
       try {
+        this.recognitionStarts++;
         rec.start();
       } catch (err) {
         this._activeSession = null;
@@ -678,6 +850,210 @@ class VoiceManager {
         }
       }
     });
+  }
+
+  // ---------- Keep-alive mode ----------
+
+  // Hand the next answer from the running session to this question, starting the
+  // session only if none is running (or the language changed).
+  async _kaListen({ serial, lang, digits, restarts = 0 }) {
+    const locale = this.getLocale(lang);
+    const rec = this._ensureRecognition();
+    if (!rec) {
+      this.mic.markUnavailable();
+      return { status: 'unavailable' };
+    }
+    if (this._activeSession) this._kaResolve(this._activeSession, { status: 'cancelled' });
+    if (this._recLifecycle === 'stopping') {
+      await this._waitForIdle(800);
+      if (serial !== this._listenSerial) return { status: 'cancelled' };
+    }
+
+    // A session in another language cannot be switched: end it and start a new one.
+    if (this._recLifecycle !== 'idle' && this._kaLocale !== locale) {
+      this._recLifecycle = 'stopping';
+      try { rec.abort(); } catch (e) { /* ended */ }
+      await this._waitForIdle(800);
+      if (serial !== this._listenSerial) return { status: 'cancelled' };
+    }
+
+    return new Promise((resolve) => {
+      const session = {
+        resolve,
+        lang,
+        digits,
+        keepAlive: true,
+        continuous: true,
+        offset: this._kaResultCount,   // ignore anything heard before this question
+        finals: [],
+        finalConf: [],
+        interim: '',
+        alts: [],
+        confidence: null,
+        problem: null,
+        idleTimer: null,
+        silenceTimer: null,
+        heardSomething: false,
+        stopped: false,
+        restarts,
+        startedAt: Date.now(),
+      };
+      this._activeSession = session;
+
+      if (this._recLifecycle === 'listening') {
+        this._kaAttach(session);
+        return;
+      }
+      if (this._recLifecycle === 'starting') return;   // onstart will attach it
+
+      this._kaLocale = locale;
+      this._kaResultCount = 0;
+      session.offset = 0;
+      rec.lang = locale;
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      this._recLifecycle = 'starting';
+      try {
+        this.recognitionStarts++;
+        rec.start();
+      } catch (err) {
+        this._activeSession = null;
+        this._recLifecycle = 'idle';
+        this._kaLocale = null;
+        if (err && err.name === 'NotAllowedError') {
+          this.mic.markDenied();
+          resolve({ status: 'blocked' });
+        } else {
+          resolve({ status: 'error' });
+        }
+      }
+    });
+  }
+
+  // The session is running and a question is waiting: show "Listening" and start the silence timer.
+  _kaAttach(s) {
+    this._setListening(true, s.lang);
+    this.mic.setActivity(MIC_STATES.LISTENING);
+    const cfg = this.getConfig();
+    clearTimeout(s.silenceTimer);
+    s.silenceTimer = setTimeout(() => {
+      if (this._activeSession !== s || s.heardSomething) return;
+      this._kaResolve(s, { status: 'nothing' });
+    }, cfg.silenceMs);
+  }
+
+  _kaResolve(s, result) {
+    if (!s || s.stopped) return;
+    s.stopped = true;
+    clearTimeout(s.idleTimer);
+    clearTimeout(s.silenceTimer);
+    if (this._activeSession === s) this._activeSession = null;
+    this._setListening(false, null);
+    if (this.mic.isAvailable()) this.mic.setActivity(result.status === 'cancelled' ? MIC_STATES.STOPPED : MIC_STATES.PROCESSING);
+    s.resolve(result);
+  }
+
+  _kaText(s) {
+    return (s.finals.join(' ') + ' ' + s.interim).trim();
+  }
+
+  _kaFinish(s) {
+    const text = this._kaText(s);
+    const known = s.finalConf.filter((c) => typeof c === 'number' && c > 0);
+    const confidence = known.length ? Math.min(...known) : null;
+    if (text) this._kaResolve(s, { status: 'ok', text, alternatives: [text], confidence });
+    else this._kaResolve(s, { status: 'nothing' });
+  }
+
+  _kaOnStart() {
+    this._recLifecycle = 'listening';
+    this.mic.markGranted();
+    const s = this._activeSession;
+    if (s) this._kaAttach(s);
+  }
+
+  _kaOnResult(event) {
+    this._kaResultCount = event.results.length;
+    const s = this._activeSession;
+    // Nobody is waiting (for example while the app is speaking): ignore what was heard.
+    if (!s || s.stopped) return;
+    s.finals = [];
+    s.finalConf = [];
+    s.interim = '';
+    for (let i = s.offset; i < event.results.length; i++) {
+      const r = event.results[i];
+      if (!r || !r[0]) continue;
+      if (r.isFinal) {
+        s.finals.push(r[0].transcript);
+        s.finalConf.push(r[0].confidence);
+      } else {
+        s.interim += r[0].transcript;
+      }
+    }
+    const text = this._kaText(s);
+    if (!text) return;
+    s.heardSomething = true;
+    clearTimeout(s.silenceTimer);
+    this.onLiveTranscript(text, s);
+    if (s.digits && typeof window.parseSpokenNumber === 'function') {
+      if (window.parseSpokenNumber(s.finals.join(' ')).digits.length >= s.digits) { this._kaFinish(s); return; }
+    }
+    const cfg = this.getConfig();
+    clearTimeout(s.idleTimer);
+    s.idleTimer = setTimeout(() => {
+      if (this._activeSession === s) this._kaFinish(s);
+    }, cfg.idleMs);
+  }
+
+  _kaOnError(event) {
+    const e = event && event.error;
+    const s = this._activeSession;
+    if (e === 'not-allowed' || e === 'service-not-allowed') {
+      this.mic.markDenied();
+      if (s) s.problem = 'blocked';
+    } else if (e === 'audio-capture') {
+      this.mic.markUnavailable();
+      if (s) s.problem = 'unavailable';
+    } else if (e === 'network') {
+      if (s) s.problem = 'network';
+    }
+    // no-speech / aborted: the session ends; the waiting question is answered in onend.
+  }
+
+  // The browser ended the session (silence for a long time, an error, or we aborted it).
+  // The next question starts a new one; a waiting question gets what was heard so far.
+  _kaOnEnd() {
+    this._recLifecycle = 'idle';
+    this._kaLocale = null;
+    this._kaResultCount = 0;
+    this._resolveEndWaiters();
+    const s = this._activeSession;
+    if (!s || s.stopped) return;
+    if (s.problem === 'blocked' || s.problem === 'unavailable' || s.problem === 'network') {
+      this._kaResolve(s, { status: s.problem });
+      return;
+    }
+    if (this._kaText(s)) { this._kaFinish(s); return; }
+    // Ended with nothing heard while a question waits: start again for it, but only
+    // once or twice, so a browser that keeps ending the session cannot cause a loop
+    // of permission prompts.
+    if (s.restarts >= 2 || Date.now() - s.startedAt < 1000) {
+      this._kaResolve(s, { status: 'nothing' });
+      return;
+    }
+    this._activeSession = null;
+    clearTimeout(s.silenceTimer);
+    this._kaListen({ serial: this._listenSerial, lang: s.lang, digits: s.digits, restarts: s.restarts + 1 }).then(s.resolve);
+  }
+
+  _shutdownKeepAlive() {
+    if (!this.keepAlive || !this._rec) return;
+    if (this._activeSession) this._kaResolve(this._activeSession, { status: 'cancelled' });
+    if (this._recLifecycle !== 'idle') {
+      this._recLifecycle = 'stopping';
+      try { this._rec.abort(); } catch (e) { /* ended */ }
+    }
   }
 
   markIdle() {
@@ -707,6 +1083,11 @@ class VoiceManager {
   }
 }
 
+window.permissionIsRemembered = permissionIsRemembered;
+window.voiceScore = voiceScore;
+window.voiceGender = voiceGender;
+window.isSmoothVoice = isSmoothVoice;
+window.mergeLines = mergeLines;
 window.MIC_STATES = MIC_STATES;
 window.VOICE_LOCALES = VOICE_LOCALES;
 window.MicPermissionManager = MicPermissionManager;

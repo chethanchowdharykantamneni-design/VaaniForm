@@ -20,6 +20,11 @@
     denyMic: new URLSearchParams(location.search).has('denymic'),
   };
   window.fakeSpeech = fake;
+  const urlParams = new URLSearchParams(location.search);
+  fake.silenceMs = Number(urlParams.get('silence')) || 6000;
+  fake.answerGapMs = Number(urlParams.get('gap')) || 400;
+  // In keep-alive mode the app runs one continuous session for many questions.
+  const keepAlive = () => urlParams.has('keepalive');
 
   class FakeRecognition {
     constructor() {
@@ -56,6 +61,7 @@
         throw err;
       }
       this._clearTimers();
+      this._results = [];
       this._ended = false;
       this._stopping = false;
       this._active = true;
@@ -97,6 +103,11 @@
             return;
           }
           const item = fake.queue.shift();
+          // Keep-alive: one continuous session hears many answers. Silence just waits.
+          if ((item === null || item === undefined) && keepAlive()) {
+            this._schedule(take, fake.silenceMs + 100);
+            return;
+          }
           if (item === null || item === undefined) return;
           if (item && typeof item === 'object' && item.error) {
             this._schedule(() => {
@@ -117,6 +128,13 @@
             const alt = { transcript: text, confidence };
             const result = [alt];
             result.isFinal = true;
+            if (keepAlive()) {
+              // The session stays open; the next answer comes after a pause, like a person.
+              this._results.push(result);
+              this.onresult && this.onresult({ results: this._results, resultIndex: this._results.length - 1 });
+              this._schedule(take, fake.answerGapMs);
+              return;
+            }
             const results = [result];
             this.onresult && this.onresult({ results, resultIndex: 0 });
             this._schedule(() => this._finish(session), 10);
@@ -167,6 +185,7 @@
     },
     speak(u) {
       fake.spoken.push(u.text);
+      (fake.spokenLangs = fake.spokenLangs || []).push(u.lang);
       this._current = u;
       this.speaking = true;
       setTimeout(() => {

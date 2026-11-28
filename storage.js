@@ -108,7 +108,9 @@ function deleteSavedDetail(key) {
 // ---------- Voice preferences ----------
 // Silent by default: messages are shown, not read aloud, until the person turns the voice on.
 
-const VOICE_DEFAULTS = { on: false, rate: 0.85, pitch: 1, volume: 0.7, voices: {} };
+// rate 0.95 sounds natural; slower made voices sound dragged out.
+const VOICE_DEFAULTS = { on: false, rate: 0.95, pitch: 1, volume: 0.8, voices: {}, style: 'auto', engine: 'device', speaker: '', version: 2 };
+const VOICE_STYLES = new Set(['auto', 'female', 'male']);
 
 function getVoicePrefs() {
   const stored = storeGet('voice', {});
@@ -118,18 +120,32 @@ function getVoicePrefs() {
   merged.pitch = typeof merged.pitch === 'number' ? Math.min(1.5, Math.max(0.5, merged.pitch)) : VOICE_DEFAULTS.pitch;
   merged.volume = typeof merged.volume === 'number' ? Math.min(1, Math.max(0.1, merged.volume)) : VOICE_DEFAULTS.volume;
   merged.voices = merged.voices && typeof merged.voices === 'object' ? merged.voices : {};
+  merged.style = VOICE_STYLES.has(merged.style) ? merged.style : 'auto';
+  merged.engine = merged.engine === 'sarvam' ? 'sarvam' : 'device';
+  merged.speaker = typeof merged.speaker === 'string' ? merged.speaker : '';
+  // Saved before version 2: the old slow default (0.85) and the first-listed voice.
+  // Move to the smoother defaults unless the person changed them.
+  if (!stored || stored.version !== 2) {
+    if (merged.rate === 0.85) merged.rate = VOICE_DEFAULTS.rate;
+    if (merged.volume === 0.7) merged.volume = VOICE_DEFAULTS.volume;
+    merged.version = 2;
+  }
   return merged;
 }
 
 function setVoicePrefs(prefs) {
   if (!prefs || typeof prefs !== 'object') return;
-  const { on, rate, pitch, volume, voices } = prefs;
+  const { on, rate, pitch, volume, voices, style, engine, speaker } = prefs;
   storeSet('voice', {
     on: Boolean(on),
     rate: Number(rate) || VOICE_DEFAULTS.rate,
     pitch: Number(pitch) || VOICE_DEFAULTS.pitch,
     volume: Number(volume) || VOICE_DEFAULTS.volume,
     voices: voices && typeof voices === 'object' ? voices : {},
+    style: VOICE_STYLES.has(style) ? style : 'auto',
+    engine: engine === 'sarvam' ? 'sarvam' : 'device',
+    speaker: typeof speaker === 'string' ? speaker : '',
+    version: 2,
   });
 }
 

@@ -528,6 +528,10 @@
       const payBtn = $$(app, '#s-review [data-answer="yes"]');
       for (let i = 0; i < 5; i++) payBtn.click();
       await waitFor(() => app.VF.state.appState === 'PAYMENT_SUCCESS', 'at payment success');
+      // The success line is spoken just after the screen changes: wait for it, then make
+      // sure the extra taps did not say it (or pay) again.
+      await waitFor(() => /Payment done \(demo\)/.test(spokenText(app)), 'the payment line');
+      await sleep(300);
       const paidLines = (spokenText(app).match(/Payment done \(demo\)/g) || []).length;
       const problems = [];
       if (paidLines !== 1) problems.push('paid spoken ' + paidLines + ' times');
@@ -582,6 +586,108 @@
       await waitFor(() => spokenText(app).includes('I cannot analyse this document right now.'), 'aiUnavailable spoken');
       return [];
     }, '&fakeai');
+
+    flow('(n) keep-alive: one listening session serves the whole bill flow (no repeated mic prompts)', async (app) => {
+      app.say('english', 'bill', 'Ravi', 'yes',
+        'nine eight seven six five four three two one zero', 'yes',
+        'nine eight seven six five four three two one zero', 'yes',
+        'no',          // no saved login
+        'yes',         // pay
+        'continue',
+        'no');         // do not save
+      start(app);
+      await waitFor(() => app.VF.state.bill.paid && app.VF.state.spec.id === 'greet', 'bill paid and back home', 30000);
+      const problems = [];
+      const starts = app.VF.voiceManager.recognitionStarts;
+      if (!app.VF.voiceManager.keepAlive) problems.push('keep-alive mode is off');
+      // One session for the language question (Hindi first), one in English for the rest.
+      if (starts > 2) problems.push('recognition started ' + starts + ' times (each start can show a permission prompt)');
+      if (app.fake.listens > 2) problems.push('fake mic started ' + app.fake.listens + ' times');
+      if (app.VF.state.bill.consumer !== '9876543210') problems.push('consumer ' + app.VF.state.bill.consumer);
+      return problems;
+    }, '&keepalive&gap=400');
+
+    flow('normal mode still starts a fresh session per question (Chrome on localhost)', async (app) => {
+      app.say('english', 'bill', 'Ravi', 'yes');
+      start(app);
+      await waitFor(() => app.VF.state.spec.field === 'consumer', 'the consumer question');
+      return app.VF.voiceManager.keepAlive ? ['keep-alive should be off on http://localhost in Chrome'] : [];
+    });
+
+    flow('voice choice prefers smooth voices and honours the style', async (app) => {
+      const w = app.w;
+      const V = (name, lang, localService = true) => ({ name, lang, localService });
+      const pick = (voices, code, style) => voices
+        .map((v) => ({ v, s: w.voiceScore(v, code, style) })).filter((x) => x.s > 0)
+        .sort((a, b) => b.s - a.s).map((x) => x.v.name)[0];
+      const problems = [];
+      const hindi = [V('Lekha', 'hi-IN'), V('Lekha (Enhanced)', 'hi-IN'), V('Google हिन्दी', 'hi-IN', false), V('Samantha', 'en-US')];
+      if (pick(hindi, 'hi-IN', 'auto') !== 'Lekha (Enhanced)') problems.push('hindi auto: ' + pick(hindi, 'hi-IN', 'auto'));
+      if (pick([V('Lekha', 'hi-IN'), V('Google हिन्दी', 'hi-IN', false)], 'hi-IN', 'auto') !== 'Google हिन्दी') problems.push('google not preferred');
+      const english = [V('Rishi', 'en-IN'), V('Isha (Premium)', 'en-IN'), V('Zarvox', 'en-US'), V('Daniel', 'en-GB')];
+      if (pick(english, 'en-IN', 'auto') !== 'Isha (Premium)') problems.push('english auto: ' + pick(english, 'en-IN', 'auto'));
+      if (pick(english, 'en-IN', 'male') !== 'Rishi') problems.push('english male: ' + pick(english, 'en-IN', 'male'));
+      if (w.voiceScore(V('Zarvox', 'en-US'), 'en-IN', 'auto') > 0) problems.push('novelty voice allowed');
+      if (pick([V('Lekha', 'hi-IN')], 'hi-IN', 'male') !== 'Lekha') problems.push('no fallback when the style is missing');
+      const merged = w.mergeLines([{ say: 'I heard: nine, eight.', lang: 'en' }, { say: 'Is this right?', lang: 'en' }, { say: 'हाँ', lang: 'hi' }]);
+      if (merged.length !== 2 || merged[0].say !== 'I heard: nine, eight. Is this right?') problems.push('merge: ' + JSON.stringify(merged));
+      return problems;
+    });
+
+    flow('a number is read back as one flowing sentence', async (app) => {
+      app.say('english', 'bill', 'Ravi', 'yes', 'nine eight seven six five four three two one zero');
+      start(app);
+      await waitFor(() => app.VF.state.kind === 'confirm' && app.VF.state.spec.field === 'consumer', 'the read-back');
+      await waitFor(() => app.fake.spoken.some((l) => l.includes('nine, eight, seven, six, five, four, three, two, one, zero')), 'one utterance with all the digits');
+      const line = app.fake.spoken.find((l) => l.includes('nine, eight, seven'));
+      return line.includes('Is this right?') ? [] : ['question not in the same utterance: ' + line];
+    });
+
+    flow('Hindi lines are spoken with the Hindi voice, not English', async (app) => {
+      app.say('हिंदी', 'बिजली का बिल');
+      start(app);
+      await waitFor(() => app.fake.spoken.some((l) => l.includes('आपका नाम क्या है?')), 'the name question spoken');
+      const k = app.fake.spoken.findIndex((l) => l.includes('आपका नाम क्या है?'));
+      return app.fake.spokenLangs[k] === 'hi-IN' ? [] : ['spoken with ' + app.fake.spokenLangs[k]];
+    });
+
+    const useSarvam = async (app) => {
+      $$(app, '#btn-settings').click();
+      const engine = $$(app, '#voice-engine');
+      engine.value = 'sarvam';
+      engine.dispatchEvent(new Event('change'));
+      const shown = !$$(app, '#sarvam-box').hidden;
+      $$(app, '#settings').close();
+      return shown;
+    };
+
+    flow('Sarvam natural voice; Aadhaar read-back never sent to Sarvam', async (app) => {
+      const problems = [];
+      if (!(await useSarvam(app))) problems.push('no Sarvam settings shown');
+      app.say('english', 'fill a paper form', 'sample', 'yes', 'yes', 'for me',
+        'Sita Devi', 'yes', 'yes', 'Rama Rao', 'yes', '15 August 1960', 'yes', 'female',
+        '9876543210', 'yes', '2345 6789 0123');
+      start(app);
+      await waitFor(() => app.VF.state.spec.field === 'aadhaar' && app.VF.state.kind === 'confirm', 'the Aadhaar read-back', 25000);
+      await waitFor(() => app.fake.spoken.some((l) => l.includes('two, three, four, five')), 'the read-back on the device voice');
+      const fs = app.w.fakeSarvam;
+      const sent = fs.requests.map((r) => r.text).join('\n');
+      if (!fs.played.some((tx) => tx.includes('Please say the Aadhaar number.'))) problems.push('questions not played with Sarvam');
+      if (/two, three, four, five|2345|0123/.test(sent)) problems.push('Aadhaar sent to Sarvam');
+      const english = fs.requests.filter((r) => r.language_code === 'en-IN');
+      if (!english.length || !english.every((r) => r.model === 'bulbul:v3' && r.speaker)) problems.push('bad request: ' + JSON.stringify(fs.requests[0]));
+      return problems;
+    }, '&fakesarvam');
+
+    flow('Sarvam key refused: device voice takes over and says why', async (app) => {
+      app.w.fakeSarvam.fail = 403;
+      await useSarvam(app);
+      app.say('english', 'bill');
+      start(app);
+      await waitFor(() => app.fake.spoken.some((l) => l.includes('What is your name?')), 'the device voice');
+      await waitFor(() => $$(app, '#notice').textContent.includes('Sarvam key was not accepted'), 'the notice');
+      return [];
+    }, '&fakesarvam');
 
     (async () => {
       for (const f of flows) {

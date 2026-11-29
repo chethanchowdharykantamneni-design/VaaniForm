@@ -64,7 +64,7 @@ const voiceManager = new VoiceManager({
   onVisibilityPause: () => { state.listeningWho = null; renderDock(); },
   onSttProcessing: (on) => { state.sttBusy = on; renderDock(); if (window.FormFill) window.FormFill.renderDock(); },
   onSttError: (err) => showNotice(err && (err.status === 401 || err.status === 403) ? 'sttBadKey'
-    : err && err.status === 402 ? 'sarvamNoCredits' : 'sttFailed'),
+    : err && err.status === 402 ? 'sarvamNoCredits' : err && err.code === 'proxy_down' ? 'helperStopped' : 'sttFailed'),
   onTtsError: (err) => showNotice(err && err.status === 402 ? 'sarvamNoCredits' : 'sarvamFailed'),
 });
 
@@ -90,6 +90,12 @@ function showNotice(key, { retry = false } = {}) {
   btn.hidden = !retry;
   btn.textContent = t('micTryAgain');
 }
+
+// The local server stopped, or came back.
+window.addEventListener('sarvam-proxy', (e) => {
+  if (e.detail.lost) showNotice('helperStopped');
+  else if (['helperStopped', 'sttFailed', 'needSarvam'].includes(state.noticeKey)) showNotice('helperBack');
+});
 
 // Translation needs Sarvam (the local proxy, or a pasted key). Say so on the talk screen.
 async function checkSarvam() {
@@ -326,6 +332,7 @@ async function onMic(who) {
   state.listeningWho = null;
   state.live = '';
   if (res.status === 'ok' && res.text.trim()) addMessage(who, res.text.trim());
+  else if (res.status === 'error' && res.reason === 'sayAgain') state.sideError[who] = 'sayAgain';
   else if (res.status === 'nothing' || res.status === 'error' || (res.status === 'ok' && !res.text.trim())) state.sideError[who] = 'heardNothing';
   else if (res.status === 'network') showNotice('needsInternet');
   else if (res.status === 'blocked' || res.status === 'unavailable') {
@@ -363,7 +370,8 @@ async function translateMessage(m) {
     m.status = m.translated ? 'done' : 'failed';
   } catch (err) {
     m.status = 'failed';
-    if (err && (err.status === 401 || err.status === 403)) { m.reason = 'sttBadKey'; showNotice('sttBadKey'); }
+    if (err && err.code === 'proxy_down') { m.reason = 'helperStopped'; showNotice('helperStopped'); }
+    else if (err && (err.status === 401 || err.status === 403)) { m.reason = 'sttBadKey'; showNotice('sttBadKey'); }
     else if (err && err.status === 402) { m.reason = 'sarvamNoCredits'; showNotice('sarvamNoCredits'); }
   }
   if (state.translatingWho === m.who) state.translatingWho = null;
@@ -467,6 +475,10 @@ function setVoiceOn(on) {
 $('btn-get-started').addEventListener('click', () => show('home'));
 $('btn-home').addEventListener('click', () => { if (state.screen !== 'welcome') goHome(); });
 $('btn-home-translate').addEventListener('click', () => { state.pickOpen = 'a'; show('setup'); });
+// "Go back" at the top of the setup and form screens.
+document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.back === 'setup') goHome(); else window.FormFill.goBack();
+}));
 $('btn-home-form').addEventListener('click', () => window.FormFill.start());
 document.querySelectorAll('.pick-head').forEach((h) => h.addEventListener('click', () => {
   state.pickOpen = state.pickOpen === h.dataset.who ? null : h.dataset.who;

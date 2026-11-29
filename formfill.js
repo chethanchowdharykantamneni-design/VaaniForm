@@ -301,6 +301,7 @@
     F.listening = false;
     if (res.status === 'ok' && res.text.trim()) { onAnswer(res.text.trim()); return; }
     if (res.status === 'blocked' || res.status === 'unavailable') { st.micAvailable = false; F.typing = true; }
+    else if (res.status === 'error' && res.reason === 'sayAgain') F.feedback = 'sayAgain';
     else if (res.status === 'nothing' || res.status === 'error' || res.status === 'ok') F.feedback = 'notUnderstood';
     A.render();
   }
@@ -326,10 +327,10 @@
     F.feedback = '';
     A.render();
     let result;
-    try { result = await convert(f, text); } catch (e) { result = { error: 'convertFailed' }; }
+    try { result = await convert(f, text); } catch (e) { result = { error: e && e.code === 'proxy_down' ? 'helperStopped' : 'convertFailed' }; }
     if (run !== F.run) return;
     F.converting = false;
-    if (result.error) { askCurrent(result.error, result.vars || {}); if (result.error === 'convertFailed') { F.typing = true; A.render(); } return; }
+    if (result.error) { askCurrent(result.error, result.vars || {}); if (result.error === 'convertFailed' || result.error === 'helperStopped') { F.typing = true; A.render(); } return; }
     F.pending = result;
     F.stage = 'confirm';
     A.render();
@@ -338,6 +339,8 @@
   function accept() {
     const f = current();
     if (!f || !F.pending) return;
+    $('overlay-wrap').textContent = '';
+    if (F.pdfUrl) { URL.revokeObjectURL(F.pdfUrl); F.pdfUrl = null; }
     F.answers[f.id] = F.pending;
     F.skipped.delete(f.id);
     next();
@@ -663,6 +666,22 @@
     F = fresh();
   }
 
+  // "Go back": one screen back. Leaving the photo screens deletes the photo.
+  function goBack() {
+    const screen = st.screen;
+    if (screen === 'form-lang') { A.goHome(); return; }
+    if (screen === 'form-upload') { A.show('form-lang'); return; }
+    if (screen === 'form-check') { F.run++; F.reading = false; retake(); return; }
+    if (screen === 'form-done') {
+      // Back to the last question; the filled form is drawn again afterwards.
+      $('overlay-wrap').textContent = '';
+      if (F.pdfUrl) { URL.revokeObjectURL(F.pdfUrl); F.pdfUrl = null; }
+      F.i = Math.max(0, F.order.length - 1);
+      A.show('form-fill');
+      askCurrent();
+    }
+  }
+
   // ---------- Rendering and wiring ----------
 
   function render() {
@@ -711,5 +730,5 @@
   $('btn-finish-form').addEventListener('click', finishAndDelete);
   window.addEventListener('pagehide', deletePhoto);
 
-  window.FormFill = { start, render, renderDock, leave, convert: (f, text) => convert(f, text), englishWordsToDate, get state() { return F; } };
+  window.FormFill = { start, render, renderDock, leave, goBack, convert: (f, text) => convert(f, text), englishWordsToDate, get state() { return F; } };
 })();

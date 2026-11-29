@@ -235,6 +235,29 @@
       return problems;
     }, '&voice=on');
 
+    flow('Sarvam fails to hear: asks to say it again, then the browser takes over', async (app) => {
+      await startTalk(app, 'en', 'hi');
+      const problems = [];
+      app.w.fakeSarvam.sttFail = 500;
+      app.say('hello');
+      $$(app, '#mic-a').click();
+      await waitFor(() => app.VF.state.sideError.a === 'sayAgain', 'say it again');
+      if ($$(app, '#status-a').textContent !== app.w.App.t('sayAgain')) problems.push('status: ' + $$(app, '#status-a').textContent);
+      if (app.fake.listens !== 0) problems.push('the browser listened after the person had finished');
+      if (app.VF.state.noticeKey !== 'sttFailed') problems.push('notice: ' + app.VF.state.noticeKey);
+      if ($all(app, '#chat .msg').length) problems.push('a message was added');
+      // Second failure: from the next tap the browser listens.
+      app.say('hello');
+      $$(app, '#mic-a').click();
+      await waitFor(() => app.w.fakeSarvam.sttRequests.length === 2 && app.VF.state.listeningWho === null, 'the second try');
+      app.say('hello again');
+      $$(app, '#mic-a').click();
+      await waitFor(() => $all(app, '#chat .msg').length === 1, 'the message, heard by the browser');
+      if (app.fake.listens < 1) problems.push('browser not used after two failures');
+      if (app.w.fakeSarvam.sttRequests.length !== 2) problems.push('Sarvam asked again: ' + app.w.fakeSarvam.sttRequests.length);
+      return problems;
+    });
+
     flow('swap: the next message goes the other way', async (app) => {
       await startTalk(app, 'hi', 'ta');
       $$(app, '#btn-swap').click();
@@ -483,6 +506,59 @@
       await waitFor(() => visible($$(app, '#check-detected')), 'the detected form');
       const first = $$(app, '#detected-fields .fc-name').textContent;
       return first.startsWith('[ta-IN]') ? [] : ['label: ' + first];
+    }, '&fakesarvam&voice=off');
+
+    flow('form: Go back works on every screen, and the chosen language is highlighted', async (app) => {
+      const problems = [];
+      const back = (name) => $$(app, '#s-' + name + ' [data-back]');
+      const screen = () => app.VF.state.screen;
+      $$(app, '#btn-get-started').click();
+      $$(app, '#btn-home-form').click();
+      await waitFor(() => visible($$(app, '#form-lang-grid [data-lang="te"]')), 'the language grid');
+      $$(app, '#form-lang-grid [data-lang="te"]').click();
+      const te = $$(app, '#form-lang-grid [data-lang="te"]');
+      if (te.getAttribute('aria-checked') !== 'true') problems.push('Telugu not selected');
+      const bg = app.w.getComputedStyle(te).backgroundColor;
+      const other = app.w.getComputedStyle($$(app, '#form-lang-grid [data-lang="ta"]')).backgroundColor;
+      if (bg === other) problems.push('selected language looks the same as the others');
+      if (!visible(back('form-lang'))) problems.push('no Go back on the language screen');
+      back('form-lang').click();
+      if (screen() !== 'home') problems.push('language → ' + screen());
+      $$(app, '#btn-home-form').click();
+      $$(app, '#btn-form-lang').click();
+      await waitFor(() => visible($$(app, '#btn-sample')), 'the upload screen');
+      back('form-upload').click();
+      if (screen() !== 'form-lang') problems.push('upload → ' + screen());
+      $$(app, '#btn-form-lang').click();
+      $$(app, '#btn-sample').click();
+      await waitFor(() => visible($$(app, '#btn-start-fill')), 'the detected form');
+      back('form-check').click();
+      if (screen() !== 'form-upload') problems.push('check → ' + screen());
+      if ($$(app, '#form-preview img')) problems.push('photo kept after going back');
+      // Fill quickly by skipping, then go back from the finished form to the last question.
+      $$(app, '#btn-sample').click();
+      await waitFor(() => visible($$(app, '#btn-start-fill')), 'the detected form again');
+      $$(app, '#btn-start-fill').click();
+      for (let k = 0; k < 12 && screen() === 'form-fill'; k++) {
+        await waitFor(() => FF(app).stage === 'ask', 'a question');
+        $$(app, '#fill-skip').click();
+      }
+      await waitFor(() => screen() === 'form-done', 'the filled form');
+      back('form-done').click();
+      await waitFor(() => screen() === 'form-fill', 'the last question');
+      if (FF(app).i !== FF(app).order.length - 1) problems.push('went back to question ' + (FF(app).i + 1));
+      app.say('Ravi');
+      await waitFor(() => FF(app).stage === 'confirm', 'the nominee answer');
+      $$(app, '#btn-answer-yes').click();
+      await waitFor(() => visible($$(app, '#overlay-wrap canvas')), 'the form drawn again');
+      const tag = $$(app, '.overlay-answer[data-field="nominee"]');
+      if (!tag || tag.textContent !== 'Ravi') problems.push('new answer not on the form: ' + (tag && tag.textContent));
+      // The translator's language screen goes back Home too.
+      $$(app, '#btn-home').click();
+      $$(app, '#btn-home-translate').click();
+      back('setup').click();
+      if (screen() !== 'home') problems.push('setup → ' + screen());
+      return problems;
     }, '&fakesarvam&voice=off');
 
     flow('form: Home in the middle deletes the photo', async (app) => {

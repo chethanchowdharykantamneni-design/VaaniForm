@@ -176,6 +176,23 @@ button { cursor: pointer; }
 .lang-option .le { font-size: 0.85rem; color: var(--text-2); }
 #pick-a .lang-option[aria-checked="true"] { border-color: var(--primary); background: var(--primary-soft); }
 #pick-b .lang-option[aria-checked="true"] { border-color: var(--teal); background: var(--teal-soft); }
+#form-lang-grid .lang-option { position: relative; }
+#form-lang-grid .lang-option[aria-checked="true"] { border-color: var(--primary); border-width: 3px; padding: 9px 13px; background: var(--primary-soft); }
+#form-lang-grid .lang-option[aria-checked="true"]::after {
+  content: '✓';
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  font-weight: 900;
+  font-size: 0.95rem;
+  color: #fff;
+  background: var(--primary);
+  border-radius: 50%;
+}
 .lang-option[aria-disabled="true"] { opacity: 0.4; }
 .swap-btn { align-self: center; min-height: 52px; }
 .sticky-actions { position: sticky; bottom: 0; margin: 0 -18px -24px; padding: 14px 18px 18px; background: linear-gradient(to bottom, rgba(250, 250, 252, 0), var(--bg) 16px); }
@@ -537,3 +554,23 @@ button { cursor: pointer; }
 .done-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .done-actions .btn { min-height: 64px; padding: 8px 6px; font-size: 0.95rem; line-height: 1.2; }
 .done-actions .btn-primary { grid-column: 1 / -1; font-size: 1.15rem; }
+
+/* ---------- Go back ---------- */
+
+.back-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  margin: -6px 0 -4px -6px;
+  padding: 6px 14px 6px 8px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--primary);
+  background: none;
+  border: none;
+  border-radius: 12px;
+}
+.back-btn span[aria-hidden] { font-size: 1.3rem; line-height: 1; }
+.back-btn:active { background: var(--primary-soft); }

@@ -70,7 +70,7 @@ if (FAKE_SARVAM) {
 
 // ---------- The local proxy (server.mjs) ----------
 
-const sarvamProxy = { checked: false, ready: false };
+const sarvamProxy = { checked: false, ready: false, lost: false };
 
 // Ask the local server once whether it holds a key. On file:// or a plain file server
 // this just fails quietly and the app uses a pasted key (or the device) instead.
@@ -90,6 +90,35 @@ const sarvamProxyCheck = (async () => {
 
 function sarvamUsesProxy() {
   return sarvamProxy.ready;
+}
+
+// Is the local server still there? (A quick local request, not a Sarvam call.)
+async function sarvamProxyAlive() {
+  try {
+    const res = await fetch('/sarvam/status', { cache: 'no-store' });
+    const data = res.ok ? await res.json() : null;
+    return Boolean(data && data.ready);
+  } catch (e) {
+    return false;
+  }
+}
+
+// The local server stopped (its window was closed, or the Mac slept). Say so, use the
+// device meanwhile, and switch back by itself as soon as the server is running again.
+let sarvamProxyTimer = null;
+function sarvamProxyLost() {
+  if (sarvamProxy.lost) return;
+  sarvamProxy.ready = false;
+  sarvamProxy.lost = true;
+  window.dispatchEvent(new CustomEvent('sarvam-proxy', { detail: { lost: true } }));
+  clearInterval(sarvamProxyTimer);
+  sarvamProxyTimer = setInterval(async () => {
+    if (!(await sarvamProxyAlive())) return;
+    clearInterval(sarvamProxyTimer);
+    sarvamProxy.ready = true;
+    sarvamProxy.lost = false;
+    window.dispatchEvent(new CustomEvent('sarvam-proxy', { detail: { lost: false } }));
+  }, 3000);
 }
 
 // ---------- Key: this tab only, unless the person asks to remember it ----------
@@ -189,11 +218,38 @@ function sarvamAudio(text, lang, prefs) {
 }
 
 // POST to Sarvam through the proxy when it is ready, else directly with the pasted key.
-async function sarvamPost(proxyPath, directUrl, body, headers = {}) {
-  if (sarvamProxy.ready) return fetch(proxyPath, { method: 'POST', headers, body });
-  const key = getSarvamKey();
-  if (!key) throw new SarvamError('No Sarvam key', 0, 'no_key');
-  return fetch(directUrl, { method: 'POST', headers: { ...headers, 'api-subscription-key': key }, body });
+// A dropped connection, a timeout, "too many requests" or a server error is tried again
+// (twice, after a short pause) before giving up. If the local server itself has gone,
+// this says so ('proxy_down') instead of a vague error.
+const SARVAM_RETRY_MS = [600, 1500];
+async function sarvamPost(proxyPath, directUrl, body, headers = {}, { timeoutMs = 30000 } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    const viaProxy = sarvamProxy.ready;
+    const key = viaProxy ? '' : getSarvamKey();
+    if (!viaProxy && !key) throw new SarvamError(sarvamProxy.lost ? 'The local server stopped' : 'No Sarvam key', 0, sarvamProxy.lost ? 'proxy_down' : 'no_key');
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    let res = null;
+    try {
+      res = viaProxy
+        ? await fetch(proxyPath, { method: 'POST', headers, body, signal: ctl.signal })
+        : await fetch(directUrl, { method: 'POST', headers: { ...headers, 'api-subscription-key': key }, body, signal: ctl.signal });
+    } catch (e) {
+      res = null;
+    } finally {
+      clearTimeout(timer);
+    }
+    const retryable = !res || res.status === 429 || res.status >= 500;
+    if (!retryable) return res;
+    if (attempt < SARVAM_RETRY_MS.length) {
+      await new Promise((r) => setTimeout(r, SARVAM_RETRY_MS[attempt]));
+      continue;
+    }
+    if (res) return res;
+    // No answer at all: is the local server gone?
+    if (viaProxy && !(await sarvamProxyAlive())) { sarvamProxyLost(); throw new SarvamError('The local server stopped', 0, 'proxy_down'); }
+    throw new SarvamError('No connection to Sarvam', 0, 'network');
+  }
 }
 
 async function sarvamError(res) {
@@ -358,7 +414,7 @@ async function sarvamReadForm(imageDataUrl, lang) {
       ],
     }],
   };
-  const res = await sarvamPost(SARVAM.proxyVision, SARVAM.visionUrl, JSON.stringify(body), { 'content-type': 'application/json' });
+  const res = await sarvamPost(SARVAM.proxyVision, SARVAM.visionUrl, JSON.stringify(body), { "content-type": "application/json" }, { timeoutMs: 90000 });
   if (!res.ok) throw await sarvamError(res);
   const data = await res.json();
   const choice = data.choices && data.choices[0];
@@ -414,6 +470,7 @@ window.sarvamTranslate = sarvamTranslate;
 window.SARVAM = SARVAM;
 window.sarvamProxy = sarvamProxy;
 window.sarvamProxyCheck = sarvamProxyCheck;
+window.sarvamProxyLost = sarvamProxyLost;
 window.sarvamUsesProxy = sarvamUsesProxy;
 window.sarvamTranscribe = sarvamTranscribe;
 window.getSarvamKey = getSarvamKey;

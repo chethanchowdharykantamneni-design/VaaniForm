@@ -1032,12 +1032,17 @@ class VoiceManager {
     try {
       const { text } = await window.sarvamTranscribe(blob, lang);
       if (serial !== this._listenSerial) return { status: 'cancelled' };
+      this._sttFailures = 0;
       return text ? { status: 'ok', text, alternatives: [text], confidence: null } : { status: 'nothing' };
     } catch (err) {
-      // Wrong key or no credits: stop using Sarvam for this visit. Anything else: just this answer.
-      if (err && (err.status === 401 || err.status === 403 || err.status === 402 || err.status === 503)) this._sttBroken = true;
+      if (serial !== this._listenSerial) return { status: 'cancelled' };
+      // The person has already finished speaking, so the browser cannot hear it now.
+      // Ask them to say it again. Wrong key, no credits, or failing twice in a row: the
+      // browser listens from the next tap (until the page is reloaded).
+      this._sttFailures = (this._sttFailures || 0) + 1;
+      if (err && (err.status === 401 || err.status === 403 || err.status === 402 || this._sttFailures >= 2)) this._sttBroken = true;
       this.onSttError(err);
-      return { status: 'fallback' };
+      return { status: 'error', reason: 'sayAgain' };
     } finally {
       this.onSttProcessing(false);
     }

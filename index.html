@@ -72,6 +72,16 @@
           <button id="btn-install" class="btn btn-primary" type="button" data-t="installBtn">Add to home screen</button>
         </div>
       </div>
+      <div class="home-voice">
+        <button class="talk-mic home-mic hero-mic" id="home-mic" data-state="idle" aria-pressed="false">
+          <span class="mic-rings" aria-hidden="true"></span>
+          <svg class="icon-mic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+          <span class="spinner" aria-hidden="true"></span>
+        </button>
+        <p id="home-mic-status" class="home-mic-status" aria-live="polite"></p>
+        <p id="home-example" class="home-example"></p>
+      </div>
+      <p class="home-or" data-t="homeOrChoose">Or choose here</p>
       <div class="home-cards">
         <button id="btn-home-form" class="home-card card-form" type="button">
           <span class="card-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg></span>
@@ -81,15 +91,27 @@
             <span class="card-desc" data-t="cardFormDesc">Complete forms simply by speaking.</span>
             <span class="card-cta"><span data-t="ctaForm">Start now</span> <span aria-hidden="true">→</span></span>
           </span>
+          <span class="card-go" aria-hidden="true">›</span>
         </button>
-        <button id="btn-home-translate" class="home-card card-talk" type="button">
-          <span class="card-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h11a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M19 9h1a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-1v3l-4-3h-3"/></svg></span>
+        <button id="btn-home-letter" class="home-card card-letter" type="button">
+          <span class="card-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg></span>
           <span class="card-words">
-            <span class="tile-name" data-t="tileTalk">Talk to Anyone</span>
-            <span class="tile-en" lang="en">Talk to Anyone</span>
-            <span class="card-desc" data-t="cardTalkDesc">Speak in your language and understand another.</span>
-            <span class="card-cta"><span data-t="ctaTalk">Start conversation</span> <span aria-hidden="true">→</span></span>
+            <span class="tile-name" data-t="tileLetter">Write a Letter</span>
+            <span class="tile-en" lang="en">Write a Letter</span>
+            <span class="card-desc" data-t="cardLetterDesc">Tell me what you need, and I will write the letter.</span>
+            <span class="card-cta"><span data-t="ctaLetter">Write now</span> <span aria-hidden="true">→</span></span>
           </span>
+          <span class="card-go" aria-hidden="true">›</span>
+        </button>
+        <button id="btn-home-paper" class="home-card card-paper" type="button">
+          <span class="card-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5"/><path d="M13 3v5h5v3M8 9h3M8 13h4"/><circle cx="16.5" cy="16.5" r="3.5"/><path d="M19 19l2.5 2.5"/></svg></span>
+          <span class="card-words">
+            <span class="tile-name" data-t="tilePaper">Read a Paper</span>
+            <span class="tile-en" lang="en">Read a Paper</span>
+            <span class="card-desc" data-t="cardPaperDesc">Bills, notices, letters, explained in your language.</span>
+            <span class="card-cta"><span data-t="ctaPaper">Read now</span> <span aria-hidden="true">→</span></span>
+          </span>
+          <span class="card-go" aria-hidden="true">›</span>
         </button>
         <button id="btn-home-details" class="home-card card-details" type="button">
           <span class="card-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4.5 4.5-7 8-7s6.5 2.5 8 7"/></svg></span>
@@ -99,13 +121,27 @@
             <span id="home-details-desc" class="card-desc" data-t="homeDetailsDesc">Manage details you’ve saved for future forms.</span>
             <span class="card-cta"><span data-t="ctaDetails">View details</span> <span aria-hidden="true">→</span></span>
           </span>
+          <span class="card-go" aria-hidden="true">›</span>
+        </button>
+        <button id="btn-home-translate" class="home-card card-talk" type="button">
+          <span class="card-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h11a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M19 9h1a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-1v3l-4-3h-3"/></svg></span>
+          <span class="card-words">
+            <span class="tile-name" data-t="tileTalk">Talk to Anyone</span>
+            <span class="tile-en" lang="en">Talk to Anyone</span>
+            <span class="card-desc" data-t="cardTalkDesc">Speak in your language and understand another.</span>
+            <span class="card-cta"><span data-t="ctaTalk">Start conversation</span> <span aria-hidden="true">→</span></span>
+          </span>
+          <span class="card-go" aria-hidden="true">›</span>
         </button>
       </div>
-      <button id="btn-easy" class="easy-row" type="button" aria-pressed="false">
-        <span class="easy-icon" aria-hidden="true">👁</span>
-        <span class="easy-words"><span class="easy-name" data-t="easyMode">Easy Mode</span><span class="easy-desc" data-t="easyModeShort">Bigger text, fewer extras, each screen explained aloud</span></span>
-        <span id="easy-state" class="easy-state">Off</span>
-      </button>
+      <div class="home-foot">
+        <button id="btn-easy" class="easy-row" type="button" aria-pressed="false">
+          <span class="easy-icon" aria-hidden="true">👁</span>
+          <span class="easy-words"><span class="easy-name" data-t="easyMode">Easy Mode</span><span class="easy-desc" data-t="easyModeShort">Bigger text, fewer extras, each screen explained aloud</span></span>
+          <span id="easy-state" class="easy-state">Off</span>
+        </button>
+        <button id="btn-home-help" class="btn btn-ghost home-help-btn" type="button"><span aria-hidden="true">❓</span> <span data-t="needHelp">Need help?</span></button>
+      </div>
     </section>
 
     <!-- My saved details -->
@@ -183,6 +219,77 @@
       </div>
     </section>
 
+    <!-- Read a paper 1: the photo -->
+    <section id="s-paper-upload" class="screen" hidden>
+      <button type="button" class="back-btn" data-back="paper-upload"><span aria-hidden="true">←</span> <span data-t="goBack">Go back</span></button>
+      <h1 class="screen-title" data-t="paperHeading">Which paper should I read?</h1>
+      <p class="muted" data-t="paperTip">A bill, a bank or government notice, a letter, or a message on your phone. Keep the whole paper in the photo.</p>
+      <div class="upload-area">
+        <label class="btn btn-primary btn-block file-btn"><span aria-hidden="true">📷</span> <span data-t="takePhoto">Take a Photo</span>
+          <input id="paper-camera" type="file" accept="image/*" capture="environment" class="visually-hidden"></label>
+        <label class="btn btn-ghost btn-block file-btn"><span aria-hidden="true">🖼</span> <span data-t="uploadGallery">Upload from Gallery</span>
+          <input id="paper-file" type="file" accept="image/*" class="visually-hidden"></label>
+        <div class="sample-row">
+          <span class="sample-label" data-t="paperSamples">Try a sample</span>
+          <div class="sample-buttons">
+            <button class="btn btn-ghost" type="button" data-paper-sample="bill"><span aria-hidden="true">💡</span> <span data-t="paperSampleBill">Electricity bill</span></button>
+            <button class="btn btn-ghost" type="button" data-paper-sample="notice"><span aria-hidden="true">🏦</span> <span data-t="paperSampleNotice">Bank notice</span></button>
+            <button class="btn btn-ghost" type="button" data-paper-sample="scam"><span aria-hidden="true">📱</span> <span data-t="paperSampleScam">Phone message</span></button>
+          </div>
+        </div>
+      </div>
+      <p class="privacy" data-t="paperPrivacy">The photo is sent to Sarvam AI only to read it, and is not saved.</p>
+    </section>
+
+    <!-- Read a paper 2: send it, read it, explain it, ask about it -->
+    <section id="s-paper" class="screen" hidden>
+      <button type="button" class="back-btn" data-back="paper"><span aria-hidden="true">←</span> <span data-t="goBack">Go back</span></button>
+      <figure id="paper-figure" class="doc-preview"><div id="paper-preview" class="preview-box"></div></figure>
+      <div id="paper-ask" class="check-ask">
+        <p id="paper-ask-message" class="check-message"></p>
+        <div class="two-buttons">
+          <button id="btn-paper-retake" class="btn btn-ghost" type="button"></button>
+          <button id="btn-paper-send" class="btn btn-primary" type="button"></button>
+        </div>
+      </div>
+      <div id="paper-reading" class="check-reading" hidden><span class="spinner-dark" aria-hidden="true"></span> <span data-t="paperReading">Reading your paper…</span></div>
+      <div id="paper-result" class="paper-result" hidden>
+        <div id="paper-warning" class="paper-warning" role="alert" hidden>
+          <span class="pw-icon" aria-hidden="true">⚠️</span>
+          <span><strong data-t="paperWarnTitle">Be careful</strong><br><span id="paper-warning-text"></span></span>
+        </div>
+        <h1 id="paper-what" class="screen-title"></h1>
+        <p id="paper-from" class="muted"></p>
+        <ul id="paper-points" class="paper-points"></ul>
+        <div id="paper-action" class="paper-action">
+          <p class="pa-title" data-t="paperDoThis">What to do</p>
+          <p id="paper-action-text"></p>
+        </div>
+        <div id="paper-facts" class="paper-facts"></div>
+        <button id="btn-paper-listen" class="btn btn-ghost btn-block" type="button"><span aria-hidden="true">🔊</span> <span data-t="paperListen">Read it again</span></button>
+        <div class="paper-ask-box">
+          <button id="paper-mic" class="talk-mic paper-mic" type="button" data-state="idle" aria-pressed="false">
+            <span class="mic-rings" aria-hidden="true"></span>
+            <svg class="icon-mic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+            <span class="spinner" aria-hidden="true"></span>
+          </button>
+          <p id="paper-mic-status" class="paper-mic-status"></p>
+          <div class="paper-quick">
+            <button class="chip-q" type="button" data-paper-q="paperQ1" data-t="paperQ1">How much do I have to pay?</button>
+            <button class="chip-q" type="button" data-paper-q="paperQ2" data-t="paperQ2">By when?</button>
+            <button class="chip-q" type="button" data-paper-q="paperQ3" data-t="paperQ3">Where should I go?</button>
+          </div>
+          <div id="paper-qa" class="paper-qa" aria-live="polite"></div>
+        </div>
+        <button id="btn-paper-fill" class="btn btn-primary btn-block" type="button" data-t="paperFillIt" hidden>Fill this form →</button>
+        <button id="btn-paper-letter" class="btn btn-ghost btn-block" type="button" data-t="paperWriteReply" hidden>Write a reply letter →</button>
+        <p class="privacy" data-t="paperOnlySays">I explain only what the paper says. For advice, ask the office, bank or doctor.</p>
+        <div class="sticky-actions">
+          <button id="btn-paper-done" class="btn btn-primary btn-block" type="button" data-t="paperDone">Done</button>
+        </div>
+      </div>
+    </section>
+
     <!-- Form 4: one question at a time -->
     <section id="s-form-fill" class="screen" hidden>
       <div class="progress"><span id="fill-progress-label" class="progress-label"></span>
@@ -242,6 +349,15 @@
       </form>
     </section>
 
+    <!-- Write a letter: what is it for? -->
+    <section id="s-letter-type" class="screen" hidden>
+      <button type="button" class="back-btn" data-back="letter-type"><span aria-hidden="true">←</span> <span data-t="goBack">Go back</span></button>
+      <h1 class="screen-title" data-t="letterHeading">What is the letter for?</h1>
+      <p id="letter-english" class="letter-english" data-t="letterEnglishNote">Answer in your own language. The letter is written in English, which banks and offices accept everywhere.</p>
+      <div id="letter-types" class="letter-types"></div>
+      <p id="letter-busy" class="fine" hidden data-t="fillingSaved">Filling in your saved details…</p>
+    </section>
+
     <!-- Form 5: the filled form -->
     <section id="s-form-done" class="screen" hidden>
       <button type="button" class="back-btn" data-back="form-done"><span aria-hidden="true">←</span> <span data-t="goBack">Go back</span></button>
@@ -254,6 +370,13 @@
       </div>
       <h2 class="review-title" data-t="previewTitle">Your filled form</h2>
       <div id="overlay-wrap" class="overlay-wrap"></div>
+      <p id="letter-ai-note" class="letter-ai-note" hidden></p>
+      <button id="btn-letter-rewrite" class="btn btn-ghost" type="button" hidden><span aria-hidden="true">✨</span> <span data-t="letterRewrite">Write it again</span></button>
+      <div id="letter-readback" class="letter-readback" hidden>
+        <h2 class="review-title" data-t="letterSays">What your letter says</h2>
+        <p id="letter-readback-text" class="letter-readback-text"></p>
+        <button id="btn-letter-listen" class="btn btn-ghost" type="button"><span aria-hidden="true">🔊</span> <span data-t="letterListen">Listen</span></button>
+      </div>
       <p class="sign-note"><span aria-hidden="true">✍</span> <span data-t="signYourself">Please print this form and sign it yourself.</span></p>
       <div id="save-offer" class="save-offer" hidden>
         <h2 data-t="saveOfferHeading">Remember these details for next time?</h2>
@@ -342,8 +465,8 @@
       <p id="form-mic-status" class="side-status" aria-live="polite"></p>
     </div>
     <div class="dock-right">
-      <button id="fill-type-btn" class="dock-small"><span aria-hidden="true">⌨</span> <span data-t="type">Type</span></button>
-      <button id="fill-skip" class="dock-small"><span aria-hidden="true">⤼</span> <span data-t="skipBox">Skip</span></button>
+      <button id="fill-type-btn" class="dock-small"><span aria-hidden="true">⌨️</span> <span data-t="type">Type</span></button>
+      <button id="fill-skip" class="dock-small"><span aria-hidden="true">⏭️</span> <span data-t="skipBox">Skip</span></button>
     </div>
   </footer>
 
@@ -357,16 +480,6 @@
     <p id="welcome-mic-status" class="home-mic-status" aria-live="polite"></p>
   </footer>
 
-  <!-- Home: choose by speaking -->
-  <footer id="home-dock" class="home-dock" hidden>
-    <button class="talk-mic home-mic" id="home-mic" data-state="idle" aria-pressed="false">
-      <span class="mic-rings" aria-hidden="true"></span>
-      <svg class="icon-mic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
-      <span class="spinner" aria-hidden="true"></span>
-    </button>
-    <p id="home-mic-status" class="home-mic-status" aria-live="polite"></p>
-    <button id="btn-home-help" class="btn btn-ghost home-help-btn" type="button"><span aria-hidden="true">❓</span> <span data-t="needHelp">Need help?</span></button>
-  </footer>
 
   <!-- One microphone for each person -->
   <footer id="dock" class="dock" hidden>
@@ -378,7 +491,7 @@
       </button>
       <p class="side-lang" id="lang-a"></p>
       <p class="side-status" id="status-a" aria-live="polite"></p>
-      <button class="link-btn side-type" data-who="a"><span aria-hidden="true">⌨</span> <span data-t="type">Type</span></button>
+      <button class="link-btn side-type" data-who="a"><span aria-hidden="true">⌨️</span> <span data-t="type">Type</span></button>
     </div>
     <div class="side side-one" hidden>
       <button class="talk-mic" id="mic-one" data-state="idle" aria-pressed="false">
@@ -404,7 +517,7 @@
       </button>
       <p class="side-lang" id="lang-b"></p>
       <p class="side-status" id="status-b" aria-live="polite"></p>
-      <button class="link-btn side-type" data-who="b"><span aria-hidden="true">⌨</span> <span data-t="type">Type</span></button>
+      <button class="link-btn side-type" data-who="b"><span aria-hidden="true">⌨️</span> <span data-t="type">Type</span></button>
     </div>
   </footer>
 </div>
@@ -524,6 +637,8 @@
 <script src="voice.js"></script>
 <script src="app.js"></script>
 <script src="formfill.js"></script>
+<script src="letters.js"></script>
+<script src="paper.js"></script>
 <script src="details.js"></script>
 </body>
 </html>

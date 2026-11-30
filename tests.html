@@ -1376,6 +1376,176 @@
       return problems;
     });
 
+    flow('letter: a Telugu farmer asks for a crop loan renewal by voice, and gets an English letter', async (app) => {
+      const problems = [];
+      $$(app, '#welcome-langs [data-lang="te"]').click();
+      await waitFor(() => app.VF.state.screen === 'home', 'home');
+      $$(app, '#btn-home-letter').click();
+      await waitFor(() => app.VF.state.screen === 'letter-type', 'the list of letters');
+      if ($all(app, '#letter-types .letter-type').length !== 5) problems.push('letters: ' + $all(app, '#letter-types .letter-type').length);
+      if (!visible($$(app, '#letter-english')) || !/[ఀ-౿]/.test($$(app, '#letter-english').textContent)) problems.push('no note in Telugu that the letter is in English');
+      $$(app, '#letter-types [data-letter="crop"]').click();
+      await waitFor(() => app.VF.state.screen === 'form-fill', 'the first question');
+      if (!/[ఀ-౿]/.test($$(app, '#fill-question').textContent)) problems.push('question not in Telugu: ' + $$(app, '#fill-question').textContent);
+      app.say('State Bank of India', 'అవును', 'Guntur', 'అవును', 'Sita Devi', 'అవును',
+        '1234 5678 901', 'అవును',          // account number: heard by the phone only
+        'Tenali', 'అవును', 'Paddy', 'అవును', '3 acres', 'అవును',
+        'ఖరీఫ్',                          // season: a choice, picked straight away
+        '150000', 'అవును', 'seeds and fertiliser', 'అవును', '9876543210', 'అవును');
+      await waitFor(() => app.VF.state.screen === 'form-done', 'the letter', 20000);
+      await waitFor(() => $$(app, '.letter-paper'), 'the letter written by Sarvam AI');
+      const shown = $$(app, '.letter-paper').textContent;
+      for (const want of ['The Branch Manager,', 'State Bank of India, Guntur branch.', 'Sita Devi', '[AI en]', 'Kharif', '₹1,50,000', 'Respected Sir/Madam,', 'Yours faithfully,', 'Account number: XXXXXXX8901'])
+        if (!shown.includes(want)) problems.push('letter is missing "' + want + '"');
+      if (shown.includes('12345678901')) problems.push('full account number on screen');
+      if (!app.w.FormFill.letterText(true).includes('12345678901')) problems.push('printed letter lacks the account number');
+      if (/1234|5678|8901/.test(JSON.stringify(app.w.fakeSarvam))) problems.push('account digits sent to Sarvam');
+      const asked = (app.w.fakeSarvam.letterRequests || [])[0] || '';
+      if (!asked.includes('{ACCOUNT}') || !asked.includes('Paddy') || !asked.includes('Telugu')) problems.push('Sarvam was not given the answers: ' + asked.slice(0, 200));
+      if (!visible($$(app, '#letter-ai-note')) || $$(app, '#letter-ai-note').classList.contains('error')) problems.push('no "written by Sarvam AI" note');
+      const back = $$(app, '#letter-readback-text').textContent;
+      if (!/[ఀ-౿]/.test(back) || !back.includes('[AI te]') || !back.includes('XXXXXXX8901')) problems.push('read-back: ' + back);
+      if ($$(app, '#s-form-done .screen-title').textContent !== 'మీ లేఖ సిద్ధంగా ఉంది') problems.push('heading: ' + $$(app, '#s-form-done .screen-title').textContent);
+      $$(app, '#btn-letter-listen').click();
+      await waitFor(() => app.w.fakeSarvam.requests.some((r) => r.text && r.text.includes('[AI te]')), 'the letter read back aloud');
+      if (/1234|5678|8901/.test(JSON.stringify(app.w.fakeSarvam))) problems.push('account digits read aloud by Sarvam');
+      $$(app, '#btn-download-pdf').click();
+      if (!(FF(app).pdfSize > 1000)) problems.push('pdf size ' + FF(app).pdfSize);
+      // "Write it again": Sarvam writes a new version.
+      $$(app, '#btn-letter-rewrite').click();
+      await waitFor(() => app.w.fakeSarvam.letterRequests.length === 2 && $$(app, '.letter-paper'), 'written again');
+      $$(app, '#btn-finish-form').click();
+      await waitFor(() => app.VF.state.screen === 'home', 'back home');
+      return problems;
+    }, '&fakesarvam&voice=off');
+
+    flow('letter: Sarvam AI cannot be reached: a Hindi speaker gets a new-ATM-card letter in English, in the standard wording', async (app) => {
+      const problems = [];
+      $$(app, '#welcome-langs [data-lang="hi"]').click();
+      await waitFor(() => app.VF.state.screen === 'home', 'home');
+      $$(app, '#btn-home-letter').click();
+      await waitFor(() => app.VF.state.screen === 'letter-type', 'the list of letters');
+      app.w.fakeSarvam.letterFail = 500;
+      $$(app, '#letter-types [data-letter="atm"]').click();
+      await waitFor(() => app.VF.state.screen === 'form-fill', 'the first question');
+      if (!/[ऀ-ॿ]/.test($$(app, '#fill-question').textContent)) problems.push('question not in Hindi: ' + $$(app, '#fill-question').textContent);
+      app.say('State Bank of India', 'हाँ', 'Guntur', 'हाँ', 'Sita Devi', 'हाँ', '12345678901', 'हाँ', 'खो गया', 'Guntur', 'हाँ', '9876543210', 'हाँ');
+      await waitFor(() => app.VF.state.screen === 'form-done', 'the letter', 20000);
+      await waitFor(() => $$(app, '.letter-paper'), 'the letter');
+      if (!$$(app, '#letter-ai-note').classList.contains('error')) problems.push('no note that standard wording was used');
+      const shown = $$(app, '.letter-paper').textContent;
+      for (const want of ['The Branch Manager,', 'Request for a new ATM card', 'My ATM card has been lost', 'Yours faithfully,'])
+        if (!shown.includes(want)) problems.push('letter is missing "' + want + '"');
+      if (/[ऀ-ॿ]/.test(shown)) problems.push('Hindi words on the English letter: ' + shown.slice(0, 200));
+      if (!$$(app, '#letter-readback-text').textContent.includes('मेरा ATM कार्ड खो गया है')) problems.push('read-back not in Hindi: ' + $$(app, '#letter-readback-text').textContent);
+      return problems;
+    }, '&fakesarvam&voice=off');
+
+    flow('letter: say "letter" on Home; back from the first question returns to the list', async (app) => {
+      const problems = [];
+      $$(app, '#welcome-langs [data-lang="te"]').click();
+      await waitFor(() => app.VF.state.screen === 'home', 'home');
+      app.say('లేఖ రాయాలి');
+      $$(app, '#home-mic').click();
+      await waitFor(() => app.VF.state.screen === 'letter-type', 'the list of letters');
+      $$(app, '#letter-types [data-letter="unfreeze"]').click();
+      await waitFor(() => app.VF.state.screen === 'form-fill', 'the first question');
+      $$(app, '#fill-back').click();
+      await waitFor(() => app.VF.state.screen === 'letter-type', 'back at the list');
+      $$(app, '#btn-help').click();
+      if ($$(app, '#help-text').textContent !== app.w.App.t('helpLetter')) problems.push('help: ' + $$(app, '#help-text').textContent);
+      $$(app, '#btn-help-close').click();
+      $$(app, '[data-back="letter-type"]').click();
+      await waitFor(() => app.VF.state.screen === 'home', 'home again');
+      return problems;
+    }, '&fakesarvam&voice=off');
+
+    flow('paper: a Telugu speaker says "read a paper", has a sample bill explained, and asks about it', async (app) => {
+      const problems = [];
+      $$(app, '#welcome-langs [data-lang="te"]').click();
+      await waitFor(() => app.VF.state.screen === 'home', 'home');
+      app.say('కాగితం చదువు');
+      $$(app, '#home-mic').click();
+      await waitFor(() => app.VF.state.screen === 'paper-upload', 'the paper screen');
+      $$(app, '[data-paper-sample="bill"]').click();
+      await waitFor(() => visible($$(app, '#paper-result')), 'the explanation');
+      const r = (app.w.fakeSarvam.paperRequests || [])[0];
+      if (!r || r.language !== 'te') problems.push('read request: ' + JSON.stringify(r));
+      if (!$$(app, '#paper-what').textContent.includes('[paper te] Electricity bill')) problems.push('what: ' + $$(app, '#paper-what').textContent);
+      if ($all(app, '#paper-points li').length !== 2) problems.push('points: ' + $all(app, '#paper-points li').length);
+      if (!visible($$(app, '#paper-action')) || !$$(app, '#paper-action-text').textContent.includes('₹1,240')) problems.push('no "what to do"');
+      if ($all(app, '#paper-facts .paper-fact').length !== 2) problems.push('facts: ' + $all(app, '#paper-facts .paper-fact').length);
+      if (visible($$(app, '#paper-warning'))) problems.push('a fraud warning on a bill');
+      if (visible($$(app, '#btn-paper-fill')) || visible($$(app, '#btn-paper-letter'))) problems.push('form or letter link on a bill');
+      if (!/[ఀ-౿]/.test($$(app, '#paper-mic-status').textContent)) problems.push('mic hint not in Telugu');
+      $$(app, '#btn-paper-listen').click();
+      await waitFor(() => app.w.fakeSarvam.requests.some((q) => q.text && q.text.includes('[paper te] Electricity bill')), 'the paper read aloud');
+      app.say('ఎంత కట్టాలి');
+      $$(app, '#paper-mic').click();
+      await waitFor(() => $$(app, '#paper-qa .qa-a') && $$(app, '#paper-qa .qa-a').textContent.includes('[answer te] ఎంత కట్టాలి'), 'the answer');
+      $$(app, '[data-paper-q="paperQ2"]').click();
+      await waitFor(() => $all(app, '#paper-qa .qa-a').length === 2 && !$all(app, '#paper-qa .qa-a')[1].textContent.includes('…'), 'the second answer');
+      if (app.w.fakeSarvam.askRequests[1].question !== 'ఎప్పటిలోగా చేయాలి?') problems.push('quick question: ' + app.w.fakeSarvam.askRequests[1].question);
+      $$(app, '#btn-paper-done').click();
+      await waitFor(() => app.VF.state.screen === 'home', 'home again');
+      if (app.w.Paper.state.source) problems.push('photo kept after Done');
+      return problems;
+    }, '&fakesarvam&voice=off');
+
+    flow('paper: a photo asks before sending; a fraud is flagged, private numbers hidden, and a form goes on to Fill a Form', async (app) => {
+      const problems = [];
+      $$(app, '#welcome-langs [data-lang="en"]').click();
+      await waitFor(() => app.VF.state.screen === 'home', 'home');
+      $$(app, '#btn-home-paper').click();
+      await waitFor(() => app.VF.state.screen === 'paper-upload', 'the paper screen');
+      const canvas = app.w.Paper.drawSample('scam');
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.9));
+      const dt = new app.w.DataTransfer();
+      dt.items.add(new app.w.File([blob], 'paper.jpg', { type: 'image/jpeg' }));
+      const input = $$(app, '#paper-file');
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change'));
+      await waitFor(() => visible($$(app, '#btn-paper-send')), 'the send question');
+      if ((app.w.fakeSarvam.paperRequests || []).length) problems.push('sent before asking');
+      app.w.fakeSarvam.paper = {
+        readable: true, what: 'A message about your bank account', from: '',
+        points: ['It says Aadhaar 1234 5678 9012 is linked.', 'It names account 123456789012345.'],
+        action: 'Do not share any OTP.', facts: [{ label: 'Account', value: '12345678901' }, { label: 'Phone', value: '98765 43210' }],
+        warning: 'This may be a fraud. Banks never ask for an OTP or PIN.', is_form: true, needs_reply: true, content: 'Share OTP. Account 123456789012345.',
+      };
+      $$(app, '#btn-paper-send').click();
+      await waitFor(() => visible($$(app, '#paper-result')), 'the explanation');
+      const shown = $$(app, '#paper-result').textContent;
+      if (!visible($$(app, '#paper-warning')) || !shown.includes('Banks never ask')) problems.push('no fraud warning');
+      if (/5678 9012|123456789|12345678901/.test(shown)) problems.push('private number on screen');
+      for (const want of ['XXXX XXXX 9012', 'XXXXXXXXXXX2345', 'XXXXXXX8901', '98765 43210']) if (!shown.includes(want)) problems.push('missing ' + want);
+      $$(app, '#btn-paper-listen').click();
+      await waitFor(() => app.w.fakeSarvam.requests.some((q) => q.text && q.text.includes('Banks never ask')), 'read aloud');
+      if (/9012|2345|8901/.test(JSON.stringify(app.w.fakeSarvam.requests))) problems.push('private digits read aloud');
+      if (visible($$(app, '#btn-paper-letter'))) problems.push('letter link shown with the form link');
+      $$(app, '#btn-paper-fill').click();
+      await waitFor(() => app.VF.state.screen === 'form-check' && visible($$(app, '#check-detected')), 'the form read for filling');
+      if (app.w.FormFill.state.lang !== 'en') problems.push('form language ' + app.w.FormFill.state.lang);
+      if (app.w.Paper.state.source) problems.push('paper kept the photo');
+      return problems;
+    }, '&fakesarvam&voice=off');
+
+    flow('paper: a paper that cannot be read says so and offers another photo', async (app) => {
+      const problems = [];
+      $$(app, '#welcome-langs [data-lang="hi"]').click();
+      await waitFor(() => app.VF.state.screen === 'home', 'home');
+      $$(app, '#btn-home-paper').click();
+      app.w.fakeSarvam.paperFail = 500;
+      $$(app, '[data-paper-sample="notice"]').click();
+      await waitFor(() => visible($$(app, '#paper-ask')) && $$(app, '#paper-ask-message').classList.contains('error'), 'the error');
+      if (visible($$(app, '#btn-paper-send'))) problems.push('send shown after an error');
+      $$(app, '#btn-paper-retake').click();
+      await waitFor(() => app.VF.state.screen === 'paper-upload', 'back to the photo');
+      $$(app, '[data-back="paper-upload"]').click();
+      await waitFor(() => app.VF.state.screen === 'home', 'home');
+      return problems;
+    }, '&fakesarvam&voice=off');
+
     flow('form: Home in the middle deletes the photo', async (app) => {
       await startForm(app, 'en');
       $$(app, '#btn-sample').click();

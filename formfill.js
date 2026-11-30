@@ -85,6 +85,24 @@
     A.show('form-lang');
   }
 
+  // From "Read a paper": the paper is a form. Its photo was already sent with your agreement,
+  // so it is read straight away, in the app's language.
+  function startWithPhoto(photo) {
+    F = fresh();
+    F.lang = st.ui;
+    F.voiceBefore = A.voicePrefs.on;
+    A.voicePrefs.on = formVoiceOn();
+    F.source = photo.source;
+    F.previewSrc = photo.previewSrc;
+    F.photoUrl = photo.photoUrl || null;
+    F.isSample = false;
+    F.sampleLang = 'en';
+    $('form-preview').textContent = '';
+    prepareWords(F.lang);
+    A.show('form-check');
+    readForm();
+  }
+
   // Questions and "Is this right?" are read aloud while filling a form, unless turned off
   // (with the Voice button on a form screen). The translator keeps its own setting.
   function formVoiceOn() {
@@ -758,7 +776,7 @@
   }
 
   function back() {
-    if (F.i === 0) { F.run++; vm.stopListening(); A.show('form-check'); return; }
+    if (F.i === 0) { F.run++; vm.stopListening(); A.show(F.letter ? 'letter-type' : 'form-check'); return; }
     F.i--;
     askCurrent();
   }
@@ -975,7 +993,8 @@
       for (const el of [$('fill-question'), $('fill-answer')]) { el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter'); }
     }
     $('fill-progress').style.width = Math.round((n / m) * 100) + '%';
-    $('fill-printed').textContent = f.label;
+    $('fill-printed').textContent = F.letter ? '' : f.label;
+    $('fill-printed').hidden = Boolean(F.letter);
     const q = $('fill-question');
     q.textContent = labelFor(f);
     q.lang = A.scriptLang(F.lang);
@@ -1172,6 +1191,12 @@
     renderSaveOffer();
     renderReview();
     const wrap = $('overlay-wrap');
+    wrap.classList.toggle('letter-wrap', Boolean(F.letter));
+    $('letter-readback').hidden = !F.letter;
+    if (F.letter) { renderLetter(); return; }
+    for (const id of ['btn-preview-pdf', 'btn-download-pdf', 'btn-print', 'btn-share-pdf']) $(id).disabled = false;
+    $('letter-ai-note').hidden = true;
+    $('btn-letter-rewrite').hidden = true;
     if (!F.form || !F.source || wrap.childNodes.length) return;
     const c = document.createElement('canvas');
     c.width = F.source.naturalWidth || F.source.width;
@@ -1197,7 +1222,135 @@
   }
 
   function pdfCanvas() {
+    if (F.letter) return window.Letters.canvas(letterBlocks(F.letter.lang, true));
     return composeFilledForm(F.source, F.form.fields, answerValues(), t0('pdfFooter', st.ui));
+  }
+
+  // ---------- Letters: the same questions, written up as a letter (letters.js) ----------
+
+  async function startLetter(form) {
+    F = fresh();
+    F.lang = st.ui;
+    F.voiceBefore = A.voicePrefs.on;
+    A.voicePrefs.on = formVoiceOn();
+    F.letter = { id: form.letter, lang: form.form_language };
+    F.form = form;
+    F.order = form.fields.slice();
+    // Your own letter: saved details are filled in, for you to confirm.
+    const D = window.Details;
+    const pre = {};
+    if (D && D.hasAny()) {
+      await Promise.all(F.order.map(async (f) => {
+        const v = await D.valueFor(f, F.lang).catch(() => null);
+        if (v && v.value) pre[f.id] = v;
+      }));
+    }
+    F.forMe = true;
+    F.prefill = pre;
+    startFilling();
+  }
+
+  // The answers for the letter: in the letter's language (on paper and on screen), or in your
+  // own language (read back). Account numbers are written in full only on paper, and never
+  // read aloud (the voice is Sarvam's).
+  function letterValues(own, paper, speak) {
+    const v = {};
+    const idx = {};
+    for (const f of F.form.fields) {
+      const a = F.answers[f.id];
+      if (!a) { v[f.id] = ''; continue; }
+      if (f.type === 'choice') idx[f.id] = f.options.indexOf(a.value);
+      let s = a.value;
+      if (isSensitive(f)) s = paper ? a.value : speak ? '…' : maskValue(a.value, f.type);
+      else if (own && F.lang !== F.letter.lang) {
+        if (f.type === 'choice') s = (local(f.options_local, F.lang) || [])[idx[f.id]] || a.shown || a.value;
+        else if (['name', 'address', 'text'].includes(f.type)) s = F.said[f.id] || a.shown || a.value;
+      }
+      v[f.id] = s;
+    }
+    return { v, idx };
+  }
+  // Sarvam AI writes the body from the answers (F.ai); the fixed wording is used until then,
+  // or if Sarvam cannot be reached.
+  const aiFor = (own) => {
+    const ai = F.ai && F.ai.key === answersKey() && F.ai.text;
+    if (!ai) return null;
+    return own ? { subject: ai.subject_own, paragraphs: ai.paragraphs_own } : { subject: ai.subject, paragraphs: ai.paragraphs };
+  };
+  const answersKey = () => JSON.stringify(F.answers) + '|' + F.lang + '|' + F.letter.lang;
+  const letterBlocks = (lang, paper, opts = {}) => window.Letters.blocks(F.letter.id, lang, letterValues(false, paper), { ...opts, ai: aiFor(false) });
+  const letterReadback = (speak) => {
+    const own = F.lang !== F.letter.lang;
+    return window.Letters.plainText(window.Letters.blocks(F.letter.id, F.lang, letterValues(own, false, speak), { summary: true, ai: aiFor(own) }));
+  };
+
+  async function writeLetter(again = false) {
+    const key = answersKey();
+    // Once per set of answers (a failure keeps the standard wording until "Write it again").
+    if (!again && F.ai && F.ai.key === key) return;
+    if (!sarvamReady()) { F.ai = { key, failed: true }; A.render(); return; }
+    const run = (F.aiRun = (F.aiRun || 0) + 1);
+    F.ai = { key, loading: true };
+    $('overlay-wrap').textContent = '';
+    if (F.pdfUrl) { URL.revokeObjectURL(F.pdfUrl); F.pdfUrl = null; }
+    A.render();
+    let text = null;
+    try {
+      const req = window.Letters.aiRequest(F.letter.id, F.letter.lang, F.lang, letterValues(false, false), F.form);
+      const out = await sarvamWriteLetter(req);
+      const ok = (list) => Array.isArray(list) && list.filter((p) => String(p).trim()).length > 0;
+      if (out && ok(out.paragraphs) && String(out.subject || '').trim()) {
+        text = {
+          subject: String(out.subject).replace(/^\s*(subject|विषय|విషయం)\s*[:：-]\s*/i, '').trim(),
+          paragraphs: out.paragraphs.map((p) => String(p).trim()).filter(Boolean),
+          subject_own: String(out.subject_own || out.subject).replace(/^\s*(subject|विषय|విషయం)\s*[:：-]\s*/i, '').trim(),
+          paragraphs_own: ok(out.paragraphs_own) ? out.paragraphs_own.map((p) => String(p).trim()).filter(Boolean) : out.paragraphs,
+        };
+      }
+    } catch (e) { console.warn('letter', e); }
+    if (run !== F.aiRun || !F.letter) return;
+    F.ai = text ? { key, text } : { key, failed: true };
+    $('overlay-wrap').textContent = '';
+    if (F.pdfUrl) { URL.revokeObjectURL(F.pdfUrl); F.pdfUrl = null; }
+    A.render();
+  }
+
+  function renderLetter() {
+    const set = (key, word) => document.querySelectorAll('#s-form-done [data-t="' + key + '"]').forEach((el) => { el.textContent = t(word); });
+    set('completeHeading', 'letterReady');
+    set('previewTitle', 'letterPreview');
+    set('signYourself', 'letterSign');
+    set('printForm', 'printLetter');
+    set('finishForm', 'letterFinish');
+    writeLetter();
+    const loading = Boolean(F.ai && F.ai.loading);
+    const wrap = $('overlay-wrap');
+    if (loading) {
+      if (!wrap.querySelector('.letter-writing')) {
+        wrap.textContent = '';
+        const p = document.createElement('p');
+        p.className = 'letter-writing';
+        p.innerHTML = '<span class="spinner-dark" aria-hidden="true"></span> ';
+        p.append(document.createTextNode(t('letterWriting')));
+        wrap.append(p);
+      }
+    } else if (!wrap.querySelector('.letter-paper')) {
+      wrap.textContent = '';
+      wrap.append(window.Letters.paperHtml(letterBlocks(F.letter.lang, false), F.letter.lang));
+    }
+    const note = $('letter-ai-note');
+    note.hidden = loading || !F.ai;
+    note.textContent = !F.ai ? '' : F.ai.failed ? t('letterAiFailed') : t('letterAiNote');
+    note.classList.toggle('error', Boolean(F.ai && F.ai.failed));
+    $('btn-letter-rewrite').hidden = loading || !sarvamReady();
+    for (const id of ['btn-preview-pdf', 'btn-download-pdf', 'btn-print', 'btn-share-pdf', 'btn-letter-listen']) $(id).disabled = loading;
+    $('letter-readback').hidden = loading;
+    $('letter-readback-text').textContent = loading ? '' : letterReadback();
+    $('letter-readback-text').lang = A.scriptLang(F.lang);
+  }
+  function readLetterBack() {
+    vm.stopListening();
+    vm.speak([{ say: letterReadback(true), lang: F.lang }], { force: true });
   }
 
   function ensurePdf() {
@@ -1215,7 +1368,7 @@
     F.sharing = true;
     setTimeout(() => { F.sharing = false; }, 1500);
     ensurePdf();
-    const file = new File([F.pdfBlob], 'vaaniform-filled-form.pdf', { type: 'application/pdf' });
+    const file = new File([F.pdfBlob], F.letter ? 'vaaniform-letter.pdf' : 'vaaniform-filled-form.pdf', { type: 'application/pdf' });
     F.shared = 'download';
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       F.shared = 'share';
@@ -1230,7 +1383,7 @@
     F.lastDownload = Date.now();
     const a = document.createElement('a');
     a.href = ensurePdf();
-    a.download = 'vaaniform-filled-form.pdf';
+    a.download = F.letter ? 'vaaniform-letter.pdf' : 'vaaniform-filled-form.pdf';
     document.body.append(a);
     a.click();
     a.remove();
@@ -1253,9 +1406,9 @@
   // A form in progress is kept on this phone until it is finished or deleted. Aadhaar, PAN and
   // bank account answers are never kept: after a refresh those boxes are asked again.
   function saveDraft() {
-    if (!F.form || !F.source || !F.order.length) return;
+    if (!F.form || (!F.source && !F.letter) || !F.order.length) return;
     try {
-      if (!F.draftImage) F.draftImage = F.isSample ? '' : 'data:image/jpeg;base64,' + photoToJpegBase64(F.source, 1600, 0.8);
+      if (!F.draftImage && !F.letter) F.draftImage = F.isSample ? '' : 'data:image/jpeg;base64,' + photoToJpegBase64(F.source, 1600, 0.8);
       const keep = (obj) => Object.fromEntries(Object.entries(obj).filter(([id]) => {
         const f = F.form.fields.find((x) => x.id === id);
         return f && !isSensitive(f);
@@ -1263,7 +1416,7 @@
       const draft = {
         v: 1, savedAt: Date.now(), lang: F.lang, form: F.form, i: Math.min(F.i, F.order.length),
         answers: keep(F.answers), said: keep(F.said), skipped: [...F.skipped], forMe: F.forMe,
-        sample: F.isSample ? F.sampleLang || 'en' : '', image: F.draftImage,
+        sample: F.isSample ? F.sampleLang || 'en' : '', image: F.draftImage || '', letter: F.letter || null,
       };
       storeSet('formDraft', draft);
     } catch (e) { console.warn('draft not saved', e); }
@@ -1284,7 +1437,9 @@
     F.lang = d.lang;
     F.voiceBefore = A.voicePrefs.on;
     A.voicePrefs.on = formVoiceOn();
-    if (d.sample) {
+    if (d.letter) {
+      F.letter = d.letter;
+    } else if (d.sample) {
       F.isSample = true;
       F.sampleLang = d.sample;
       F.source = drawSampleForm(d.sample);
@@ -1329,7 +1484,7 @@
   // "Go back": one screen back. Leaving the photo screens deletes the photo.
   function goBack() {
     const screen = st.screen;
-    if (screen === 'form-lang') { A.goHome(); return; }
+    if (screen === 'form-lang' || screen === 'letter-type') { A.goHome(); return; }
     if (screen === 'form-upload') { A.show('form-lang'); return; }
     // "For you or someone else?": back to the list of boxes.
     if (screen === 'form-check' && F.form && (F.checkAsk && F.checkAsk.message === 'forWhom' || F.readingKey === 'fillingSaved')) {
@@ -1405,9 +1560,11 @@
   $('btn-share-pdf').addEventListener('click', sharePdf);
   $('btn-print').addEventListener('click', printForm);
   $('btn-finish-form').addEventListener('click', finishAndDelete);
+  $('btn-letter-listen').addEventListener('click', readLetterBack);
+  $('btn-letter-rewrite').addEventListener('click', () => writeLetter(true));
   $('btn-save-yes').addEventListener('click', () => { window.Details.saveMany(F.saveOffer || []); F.saveDone = true; renderSaveOffer(); });
   $('btn-save-no').addEventListener('click', () => { F.saveOffer = []; renderSaveOffer(); });
   window.addEventListener('pagehide', deletePhoto);
 
-  window.FormFill = { t, start, render, renderDock, leave, goBack, convert: (f, text, opts) => convert(f, text, opts), matchChoice: (f, text) => matchChoice(f, text), chooseWord, draftInfo, resume, clearDraft, reviewChange, spokenLang, englishWordsToDate, get state() { return F; } };
+  window.FormFill = { t, start, startWithPhoto, startLetter, letterText: (paper) => (F.letter ? window.Letters.plainText(letterBlocks(F.letter.lang, paper)) : ''), render, renderDock, leave, goBack, convert: (f, text, opts) => convert(f, text, opts), matchChoice: (f, text) => matchChoice(f, text), chooseWord, draftInfo, resume, clearDraft, reviewChange, spokenLang, englishWordsToDate, get state() { return F; } };
 })();

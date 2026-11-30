@@ -1,6 +1,6 @@
 # VaaniForm
 
-**Speak your language. VaaniForm translates a conversation, or fills a paper form for you by voice.**
+**Speak your language. VaaniForm reads your papers to you, fills forms and writes letters for you by voice, and talks for you across languages.**
 
 VaaniForm is a mobile-first web app for people in India who find typing and forms hard: elderly people, first-time smartphone users, and blind or low-vision users. It works in 11 Indian languages, using Sarvam AI for listening, speaking, translating and reading forms.
 
@@ -8,7 +8,7 @@ VaaniForm is a mobile-first web app for people in India who find typing and form
 
 **First, choose your language.** The app opens on a list of the 11 languages, each written in its own script. Tap one, or tap the microphone and say it ("Telugu", "தமிழ்"), and the whole app is in that language. The screen comes up each time the app is opened, with the last choice ticked, so one tap goes on; a refresh during the same visit stays on Home. The language button on Home changes it at any time. Hindi, Telugu and English words are written by hand; the other 8 were translated once by Sarvam (`i18n-more.js`) and should be checked by native speakers.
 
-**Home** greets you ("Namaste", with your name once it is saved) and has three big tiles. You can tap one, or tap the microphone and say "form", "talk" or "my details".
+**Home** greets you ("Namaste", with your name once it is saved), with a big microphone in the middle and five choices below: Fill a Form, Write a Letter, Read a Paper, My Details and Talk to Anyone. Tap one, or tap the microphone and say "form", "letter", "read a paper", "my details" or "talk".
 
 **1. Translate a conversation.** Two people, each in their own language, take turns at their own microphone. Each message is shown in both languages and can be read aloud. With **One mic for both**, either person just speaks and Sarvam works out which language it was.
 
@@ -32,7 +32,18 @@ A whole form can be filled **without touching the screen**. You can say these at
 
 If the app isn't sure what it heard, it asks *"Did you say …?"*. If a name comes out wrong twice, you can spell it one letter at a time.
 
-**3. My saved details.** Say your name, date of birth, gender, mobile number, address, PIN code and email once. When you fill a form for yourself, those boxes come up already filled, for you to confirm. After a form, the app offers to remember new answers.
+**3. Write a letter.** When a bank or an office says "write a letter to the manager", choose what it is for: *my account is frozen*, *crop loan renewal*, *change my mobile number*, *new ATM card*, or *something else* (to any office). You answer in your own language; the letter is always written in English, which banks and offices accept everywhere. The app asks a few questions by voice, exactly like a form, and writes the letter in the proper format: From, Date, To, Subject, "Respected Sir/Madam", the body, "Yours faithfully" and a space to sign. Sarvam AI writes the body from your answers, in a polite, requesting tone: who you are, what happened, what you ask for, and that you will give any documents needed. It is told to use only your answers and invent nothing; **Write it again** gives another version. If Sarvam can't be reached, fixed wording written for each language is used instead, with your answers in their places. Before printing, **What your letter says** shows it in your own language and can read it aloud. The account number is heard by the phone only and never sent to Sarvam (Sarvam AI sees only a placeholder, filled in on the phone). It is masked on screen and in the read-back, never read aloud, and written in full only on the printed letter.
+
+**4. Read a paper.** Take a photo of any paper you received: an electricity bill, a bank or government notice, a letter, or a message on your phone (or try a sample: a bill, a bank notice, a fraud message). After you agree to send it, Sarvam AI reads it and explains it in your language, in simple words, and reads it aloud:
+
+- **what it is** and who sent it;
+- **what it says**, in 3 to 5 short points;
+- **what to do**, and by when;
+- **the important amounts, dates and phone numbers**, shown big.
+
+If it looks like a **fraud** (it asks for an OTP or PIN, a link to click, or threatens to block your account today), a red warning says so first, with how to stay safe. Then **ask anything** about the paper by voice ("How much do I pay?", "Where should I go?"), or tap a ready question; the answer comes from the paper only, spoken in your language. If the paper is a form, **Fill this form** goes straight on to filling it; if it asks for a reply, **Write a reply letter** opens the letters. Only what the paper says is explained, never advice. Aadhaar, PAN, account and card numbers are shown with their last 4 digits only and never read aloud. The photo is deleted when you leave, and nothing is saved.
+
+**5. My saved details.** Say your name, date of birth, gender, mobile number, address, PIN code and email once. When you fill a form for yourself, those boxes come up already filled, for you to confirm. After a form, the app offers to remember new answers.
 
 **Help and Easy Mode.** A **?** button on every screen explains what to do there, in your language, and can read it aloud. The first time, a 5-step introduction shows how it works (it can be skipped, and Help shows it again). **Easy Mode** (a switch on Home, or in Settings) makes text and buttons bigger, colours stronger, hides extras, and reads each screen's help aloud when it opens.
 
@@ -75,6 +86,7 @@ For a permanent link that works with your Mac switched off (`https://<name>.verc
 ## Privacy
 
 - **Aadhaar, PAN and bank account numbers** are heard by the phone's own speech recognition, never sent to Sarvam, masked on screen (XXXX XXXX 0123), and never saved.
+- **Photos of papers** (Read a Paper) are sent to Sarvam only after you agree, never saved, and deleted when you leave. Private numbers on them are shown with the last 4 digits only.
 - **Form photos** are sent to Sarvam only after you agree, and are deleted when you finish or leave the form. If the page is closed half-way, the photo and answers (never Aadhaar, PAN or account numbers) stay in this browser until you continue or tap **Delete it** on Home.
 - **Conversations** are not saved.
 - **Saved details** stay in this browser on this device. "Delete all saved details" removes them.
@@ -87,10 +99,12 @@ For a permanent link that works with your Mac switched off (`https://<name>.verc
 | `index.html`, `style.css` | All screens and styles |
 | `app.js` | Navigation, the translator, settings, sounds, install |
 | `formfill.js` | Reading and filling a form, one box at a time |
+| `letters.js` | Writing a letter: the letter types, their questions, the letter on screen and on paper |
+| `paper.js` | Reading a paper: the photo, the samples, the explanation, questions by voice |
 | `details.js` | My saved details |
 | `speech-words.js` | Spoken yes/no, commands and spelled letters in Hindi, Telugu and English |
 | `voice.js` | Microphone, listening and speaking |
-| `sarvam.js` | Sarvam AI calls: speech to text, voice, translation, transliteration, form reading, help |
+| `sarvam.js` | Sarvam AI calls: speech to text, voice, translation, transliteration, form and paper reading, letters, help |
 | `parser.js`, `paperform.js` | Spoken numbers and dates; sample forms and PDF output |
 | `i18n.js`, `i18n-more.js`, `storage.js` | The app's words: Hindi, Telugu and English, then the other 8 languages; browser storage |
 | `server.mjs` | Serves the app and passes Sarvam calls through with the key |

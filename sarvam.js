@@ -272,8 +272,10 @@ async function sarvamTranscribe(blob, lang) {
     return { text: blob.fakeText || '', language: blob.fakeLanguage || locale, confidence: blob.fakeConfidence == null ? null : blob.fakeConfidence };
   }
   const ext = /mp4|aac/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : /wav/.test(blob.type) ? 'wav' : 'webm';
+  // Sarvam refuses a type with codecs ("audio/webm;codecs=opus"): send the plain type.
+  const plain = (blob.type || '').split(';')[0].trim() || 'audio/webm';
   const form = new FormData();
-  form.append('file', blob, 'answer.' + ext);
+  form.append('file', plain === blob.type ? blob : new Blob([blob], { type: plain }), 'answer.' + ext);
   form.append('model', SARVAM.sttModel);
   form.append('mode', 'transcribe');
   form.append('language_code', locale);
@@ -441,6 +443,63 @@ async function sarvamTranslateUi(strings, lang) {
   return words;
 }
 
+// ---------- Writing a letter ----------
+
+// The body of a formal request letter, from the writer's answers, in the letter's language and
+// (to read back) in the writer's own. The account number is never sent: the answers hold the
+// mark {ACCOUNT}, put back on the phone. Returns { subject, paragraphs, subject_own, paragraphs_own }.
+async function sarvamWriteLetter({ letterLang, ownLang, purpose, to, facts }) {
+  const same = letterLang === ownLang;
+  const L = LANG_NAMES[letterLang] || 'English';
+  const O = LANG_NAMES[ownLang] || 'English';
+  const prompt =
+    'You write formal request letters for people in India who cannot write them themselves, for example elderly people and farmers. ' +
+    'Write the BODY of a letter in ' + L + ', in its own script, to ' + to + '. The letter is to ' + purpose + '.\n' +
+    'Use ONLY these facts from the writer (question → answer):\n' + facts.map((f) => '- ' + f.q + ' → ' + f.a).join('\n') + '\n' +
+    'How to write it:\n' +
+    '- A polite, respectful, requesting tone, the way such letters are written in ' + L + '. Clear, simple sentences.\n' +
+    '- 3 to 4 short paragraphs: first who the writer is and how they are connected (for example an account holder of this branch); ' +
+    'then the situation, explained clearly with the facts; then the request, said clearly and politely; ' +
+    'last, that the writer will give any documents or details needed, and thanks.\n' +
+    '- Do NOT invent anything that is not in the facts: no dates, amounts, reasons, names, places, numbers or documents. ' +
+    'If a fact is missing, leave it out. You may say the writer is ready to give documents if asked.\n' +
+    '- Write the account number only as {ACCOUNT}, exactly like that, if you mention it.\n' +
+    '- Write ONLY the body: no address block, no date, no "To", no greeting like "Respected Sir/Madam", no closing like "Yours faithfully", no name or signature at the end.\n' +
+    '- Also write a short subject line (without the word "Subject").\n' +
+    (same ? 'Give subject_own and paragraphs_own exactly the same as subject and paragraphs.'
+      : 'Then give subject_own and paragraphs_own: the same subject and paragraphs in ' + O + ', in its own script, so the writer can understand what the letter says.');
+  if (FAKE_SARVAM) {
+    (window.fakeSarvam.letterRequests = window.fakeSarvam.letterRequests || []).push(prompt);
+    await new Promise((r) => setTimeout(r, 30));
+    if (window.fakeSarvam.letterFail) throw Object.assign(new Error('fake'), { status: window.fakeSarvam.letterFail });
+    const facts1 = facts.map((f) => f.a).join(', ');
+    return {
+      subject: '[AI ' + letterLang + '] request', paragraphs: ['[AI ' + letterLang + '] ' + facts1, '[AI ' + letterLang + '] Please help. {ACCOUNT}'],
+      subject_own: '[AI ' + ownLang + '] request', paragraphs_own: ['[AI ' + ownLang + '] ' + facts1, '[AI ' + ownLang + '] Please help. {ACCOUNT}'],
+    };
+  }
+  const str = { type: 'string' };
+  const list = { type: 'array', items: { type: 'string' } };
+  const body = {
+    model: SARVAM.visionModel,
+    temperature: 0.3,
+    max_tokens: 3000,
+    response_format: {
+      type: 'json_schema',
+      json_schema: { name: 'letter', strict: true, schema: {
+        type: 'object',
+        properties: { subject: str, paragraphs: list, subject_own: str, paragraphs_own: list },
+        required: ['subject', 'paragraphs', 'subject_own', 'paragraphs_own'], additionalProperties: false,
+      } },
+    },
+    messages: [{ role: 'user', content: prompt }],
+  };
+  const res = await sarvamPost(SARVAM.proxyVision, SARVAM.visionUrl, JSON.stringify(body), { 'content-type': 'application/json' }, { timeoutMs: 60000 });
+  if (!res.ok) throw await sarvamError(res);
+  const data = await res.json();
+  return JSON.parse(data.choices[0].message.content);
+}
+
 // ---------- "What is this box?" ----------
 
 // One plain sentence about a form box, in the speaker's language. Cached per label and language.
@@ -535,6 +594,111 @@ async function sarvamWordChoices(said, written, lang, what) {
   return job;
 }
 
+// ---------- Reading a paper aloud: what it is, what it says, what to do ----------
+
+// Read a photo of any paper (a bill, a notice, a letter, a message) and explain it in plain
+// words in the reader's language. Only what is on the paper; numbers like Aadhaar and bank
+// accounts are given with their last 4 digits only. Returns
+// { readable, what, from, points[], action, facts[{ label, value }], warning, is_form, needs_reply, content }.
+async function sarvamReadPaper(imageDataUrl, lang) {
+  if (FAKE_SARVAM) {
+    (window.fakeSarvam.paperRequests = window.fakeSarvam.paperRequests || []).push({ language: lang, image: imageDataUrl.length });
+    await new Promise((r) => setTimeout(r, 20));
+    if (window.fakeSarvam.paperFail) throw new SarvamError('Fake paper error', window.fakeSarvam.paperFail);
+    return window.fakeSarvam.paper || {
+      readable: true, what: '[paper ' + lang + '] Electricity bill', from: 'Power company',
+      points: ['[paper ' + lang + '] Units used: 142', '[paper ' + lang + '] Amount due: ₹1,240'],
+      action: '[paper ' + lang + '] Pay ₹1,240 before 15-12-2026', facts: [{ label: 'Amount', value: '₹1,240' }, { label: 'Pay by', value: '15-12-2026' }],
+      warning: '', is_form: false, needs_reply: false, content: 'Electricity bill. Amount due Rs 1,240. Due date 15-12-2026.',
+    };
+  }
+  const language = LANG_NAMES[lang] || 'English';
+  const str = { type: 'string' };
+  const body = {
+    model: SARVAM.visionModel,
+    temperature: 0.1,
+    max_tokens: 3000,
+    response_format: {
+      type: 'json_schema',
+      json_schema: { name: 'paper', strict: true, schema: {
+        type: 'object',
+        properties: {
+          readable: { type: 'boolean' }, what: str, from: str,
+          points: { type: 'array', items: str }, action: str,
+          facts: { type: 'array', items: { type: 'object', properties: { label: str, value: str }, required: ['label', 'value'], additionalProperties: false } },
+          warning: str, is_form: { type: 'boolean' }, needs_reply: { type: 'boolean' }, content: str,
+        },
+        required: ['readable', 'what', 'from', 'points', 'action', 'facts', 'warning', 'is_form', 'needs_reply', 'content'],
+        additionalProperties: false,
+      } },
+    },
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'text', text:
+          'You help elderly people and first-time readers in India understand a paper they have received: a bill, a bank or government notice, a letter, a receipt, or a phone message. ' +
+          'Read the photo and explain it in ' + language + ', in its own script, in very simple, everyday words, as you would to an elderly person.\n' +
+          '- readable: false if the photo is not a paper or cannot be read; then leave the rest empty.\n' +
+          '- what: what this paper is, in a few words (for example "An electricity bill").\n' +
+          '- from: who sent it (a company, bank or office name as written on it), or empty.\n' +
+          '- points: 3 to 5 short sentences on what it says that matters to the reader.\n' +
+          '- action: what the reader needs to do and by when, in one or two sentences; empty if nothing.\n' +
+          '- facts: the important amounts, dates, phone numbers and places, each with a short label in ' + language + ' and the value as written on the paper (dates as DD-MM-YYYY, money with ₹).\n' +
+          '- warning: if this looks like a fraud or scam (asks for an OTP, PIN, password or card details, asks to click a link or pay to a person, threatens to block an account today, offers a prize or lottery), ' +
+          'one short sentence in ' + language + ' that it may be a fraud and that banks never ask for an OTP or PIN. Otherwise empty. ' +
+          'For such a message, action is how to stay safe: do not click the link, do not call the number, never share an OTP or PIN, and ask at your own bank branch.\n' +
+          '- is_form: true if this paper is a form with boxes to fill in.\n' +
+          '- needs_reply: true if it asks the reader to write or send a letter or application.\n' +
+          '- content: the paper\'s important text in English, faithfully, at most 1200 characters, to answer questions later.\n' +
+          'Rules: use ONLY what is on the paper; never guess or invent amounts, dates, names or offices; if a part cannot be read, say so. ' +
+          'Write any Aadhaar, PAN, bank account or card number with only its last 4 digits, like XXXX 1234. ' +
+          'Do not give legal, medical or money advice beyond what the paper says.' },
+        { type: 'image_url', image_url: { url: imageDataUrl } },
+      ],
+    }],
+  };
+  const res = await sarvamPost(SARVAM.proxyVision, SARVAM.visionUrl, JSON.stringify(body), { 'content-type': 'application/json' }, { timeoutMs: 90000 });
+  if (!res.ok) throw await sarvamError(res);
+  const data = await res.json();
+  const choice = data.choices && data.choices[0];
+  if (!choice || choice.finish_reason === 'length') throw new SarvamError('The paper reader stopped early', 200, 'length');
+  return JSON.parse(choice.message.content);
+}
+
+// Answer a spoken question about a paper already read, from its text only, in the reader's language.
+async function sarvamAskPaper(question, paper, lang) {
+  if (FAKE_SARVAM) {
+    (window.fakeSarvam.askRequests = window.fakeSarvam.askRequests || []).push({ question, language: lang });
+    await new Promise((r) => setTimeout(r, 10));
+    if (window.fakeSarvam.askFail) throw new SarvamError('Fake ask error', window.fakeSarvam.askFail);
+    return '[answer ' + lang + '] ' + question;
+  }
+  const language = LANG_NAMES[lang] || 'English';
+  const body = {
+    model: SARVAM.visionModel,
+    temperature: 0.2,
+    max_tokens: 400,
+    messages: [{
+      role: 'user',
+      content: 'An elderly person in India received this paper: ' + (paper.what || '') + (paper.from ? ' from ' + paper.from : '') + '.\n' +
+        'What the paper says (in English):\n' + (paper.content || '') + '\n' +
+        'Important facts: ' + (paper.facts || []).map((f) => f.label + ': ' + f.value).join('; ') + '\n' +
+        (paper.warning ? 'Note: this may be a fraud message.\n' : '') +
+        'They ask: "' + question + '"\n' +
+        'Answer in ' + language + ', in its own script, in one to three short, simple sentences, using ONLY what the paper says. ' +
+        'If the paper does not say, answer that the paper does not say this, and suggest asking the office or bank that sent it. ' +
+        'Never ask for or repeat an OTP, PIN or full account number. Reply with the answer only.',
+    }],
+  };
+  const res = await sarvamPost(SARVAM.proxyVision, SARVAM.visionUrl, JSON.stringify(body), { 'content-type': 'application/json' }, { timeoutMs: 30000 });
+  if (!res.ok) throw await sarvamError(res);
+  const data = await res.json();
+  const text = String((data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '')
+    .replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+  if (!text) throw new SarvamError('No answer', 200, 'empty');
+  return text.slice(0, 600);
+}
+
 async function sarvamReadForm(imageDataUrl, lang) {
   if (FAKE_SARVAM) {
     window.fakeSarvam.readRequests.push({ language: lang });
@@ -605,6 +769,8 @@ function normaliseReadForm(raw, lang) {
 
 window.sarvamTransliterate = sarvamTransliterate;
 window.sarvamReadForm = sarvamReadForm;
+window.sarvamReadPaper = sarvamReadPaper;
+window.sarvamAskPaper = sarvamAskPaper;
 window.normaliseReadForm = normaliseReadForm;
 window.SARVAM_LOCALES = SARVAM_LOCALES;
 window.sarvamTranslate = sarvamTranslate;

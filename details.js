@@ -48,7 +48,7 @@
   // ---------- Which saved detail fits a form box ----------
 
   function matchKind(f) {
-    if (!f || isSensitive(f) || f.type === 'signature' || f.type === 'photo') return null;
+    if (!f || f.noSaved || isSensitive(f) || f.type === 'signature' || f.type === 'photo') return null;
     const text = [f.id, f.label, f.label_local && f.label_local.en].filter(Boolean).join(' ').toLowerCase();
     if (/e-?mail|ఈమెయిల్|ईमेल/.test(text)) return 'email';
     if (/pin\s?code|postal|pincode|पिन|పిన్/.test(text)) return 'pincode';

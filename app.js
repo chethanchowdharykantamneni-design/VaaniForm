@@ -62,7 +62,7 @@ const voiceManager = new VoiceManager({
   onCaption: () => {},
   onLiveTranscript: (text) => { state.live = text; renderDock(); },
   onVisibilityPause: () => { state.listeningWho = null; renderDock(); },
-  onSttProcessing: (on) => { state.sttBusy = on; renderDock(); if (window.FormFill) window.FormFill.renderDock(); },
+  onSttProcessing: (on) => { state.sttBusy = on; renderDock(); if (window.FormFill) window.FormFill.renderDock(); if (window.Paper) window.Paper.renderMic(); },
   // How loud the microphone is right now: the listening button's ring grows with it.
   onLevel: (level) => document.documentElement.style.setProperty('--mic-level', level.toFixed(2)),
   onSttError: (err) => showNotice(err && (err.status === 401 || err.status === 403) ? 'sttBadKey'
@@ -121,10 +121,10 @@ async function checkSarvam() {
 
 // ---------- Screens ----------
 
-const SCREENS = ['welcome', 'home', 'details', 'setup', 'talk', 'form-lang', 'form-upload', 'form-check', 'form-fill', 'form-done'];
+const SCREENS = ['welcome', 'home', 'details', 'setup', 'talk', 'letter-type', 'paper-upload', 'paper', 'form-lang', 'form-upload', 'form-check', 'form-fill', 'form-done'];
 // Microphone notices only where a microphone is used; other notices on any working screen.
 const MIC_NOTICES = ['micDenied', 'micUnavailable', 'micInsecure'];
-const noticesShown = () => state.screen === 'talk' || state.screen === 'form-fill' ||
+const noticesShown = () => state.screen === 'talk' || state.screen === 'form-fill' || state.screen === 'paper' ||
   (state.screen.startsWith('form-') && !MIC_NOTICES.includes(state.noticeKey));
 
 function show(screen) {
@@ -133,12 +133,12 @@ function show(screen) {
   for (const name of SCREENS) $('s-' + name).hidden = name !== screen;
   $('dock').hidden = screen !== 'talk';
   $('form-dock').hidden = screen !== 'form-fill';
-  $('home-dock').hidden = screen !== 'home';
   $('welcome-dock').hidden = screen !== 'welcome';
   if (screen !== 'welcome' && state.listeningWho === 'welcome') { listenRun++; voiceManager.stopListening(); state.listeningWho = null; }
   if (screen !== 'welcome') state.welcomeError = false;
   if (screen !== 'home' && state.listeningWho === 'home') { listenRun++; voiceManager.stopListening(); state.listeningWho = null; }
   if (screen !== 'home') state.homeError = '';
+  if (screen !== 'paper' && screen !== 'paper-upload' && window.Paper && window.Paper.state.source) window.Paper.leave();
   if (screen !== 'talk') closeType();
   render();
   explainScreen();
@@ -150,6 +150,7 @@ function goHome() {
   voiceManager.stopSpeaking();
   state.listeningWho = null;
   if (window.FormFill) window.FormFill.leave();
+  if (window.Paper) window.Paper.leave();
   if (window.Details) window.Details.stop();
   if (state.noticeKey === 'needSarvam' || state.noticeKey === 'fileOriginTip') showNotice('');
   show('home');
@@ -179,6 +180,8 @@ function render() {
   if ((state.screen === 'home' || state.screen === 'details') && window.Details) window.Details.render();
   if (state.screen === 'home') renderHome();
   if (state.screen === 'welcome') renderWelcome();
+  if (state.screen === 'letter-type' && window.Letters) window.Letters.render();
+  if (state.screen === 'paper' && window.Paper) window.Paper.render();
 }
 
 // ---------- Home: Namaste, three big tiles, and choosing by voice ----------
@@ -210,12 +213,17 @@ function renderHomeDock() {
   mic.setAttribute('aria-pressed', String(listening));
   const status = $('home-mic-status');
   status.classList.toggle('error', Boolean(state.homeError));
-  status.textContent = busy ? t('understanding') : listening ? t('homeListening') : state.homeError ? t(state.homeError) : t('homeSay');
+  status.textContent = busy ? t('understanding') : listening ? t('homeListening') : state.homeError ? t(state.homeError) : t('homeTapSpeak');
+  // An example of what to say, while nothing else is going on.
+  $('home-example').hidden = busy || listening || Boolean(state.homeError);
+  $('home-example').textContent = fmt('homeExample', { x: t('tileForm') });
   mic.setAttribute('aria-label', status.textContent);
 }
 
 // What was said on Home, in Hindi, Telugu or English (either script) → which tile.
 const HOME_WORDS = [
+  ['letter', ['letter', 'patra', 'chitthi', 'lekha', 'uttaram', 'पत्र', 'चिट्ठी', 'लेटर', 'లేఖ', 'ఉత్తరం', 'లెటర్']],
+  ['paper', ['paper', 'read', 'padh', 'kagaz', 'kaagaz', 'chaduv', 'bill', 'notice', 'काग़ज़', 'कागज', 'पढ़', 'पेपर', 'बिल', 'नोटिस', 'కాగితం', 'పేపర్', 'చదువ', 'చదివ', 'బిల్లు', 'నోటీసు']],
   ['details', ['detail', 'my info', 'saved', 'विवरण', 'जानकारी', 'डिटेल', 'వివరాల', 'వివరాలు', 'డీటెయిల్', 'సమాచారం', 'vivaral', 'jaankari', 'jankari']],
   ['form', ['form', 'farm', 'fill', 'application', 'फ़ॉर्म', 'फॉर्म', 'फार्म', 'फ़ार्म', 'फ़ॉम', 'फॉम', 'आवेदन', 'ఫారం', 'ఫారమ్', 'ఫామ్', 'ఫాం', 'ఫార్మ్', 'నింప', 'దరఖాస్తు']],
   ['talk', ['talk', 'translat', 'conversation', 'speak', 'baat', 'bat kar', 'matlad', 'बात', 'अनुवाद', 'ट्रांसलेट', 'बोल', 'మాట్లాడ', 'అనువాద', 'సంభాషణ', 'ట్రాన్స్లేట్']],
@@ -228,6 +236,8 @@ function homeChoice(text) {
 function openHomeChoice(what) {
   if (what === 'talk') $('btn-home-translate').click();
   else if (what === 'form') $('btn-home-form').click();
+  else if (what === 'letter') $('btn-home-letter').click();
+  else if (what === 'paper') $('btn-home-paper').click();
   else if (what === 'details') $('btn-home-details').click();
 }
 
@@ -271,7 +281,7 @@ $('btn-home-help').addEventListener('click', openHelp);
 // ---------- Help on every screen ----------
 
 const HELP_KEYS = {
-  welcome: 'helpWelcome', home: 'helpHome', details: 'helpDetails', setup: 'helpSetup', talk: 'helpTalk',
+  welcome: 'helpWelcome', home: 'helpHome', details: 'helpDetails', setup: 'helpSetup', talk: 'helpTalk', 'letter-type': 'helpLetter', 'paper-upload': 'helpPaper', paper: 'helpPaper',
   'form-lang': 'helpFormLang', 'form-upload': 'helpUpload', 'form-check': 'helpCheck', 'form-fill': 'helpFill', 'form-done': 'helpDone',
 };
 // On form screens, in the language the person is answering in.
@@ -853,9 +863,13 @@ $('btn-home').addEventListener('click', () => { if (state.screen !== 'welcome') 
 $('btn-home-translate').addEventListener('click', () => { state.pickOpen = 'a'; show('setup'); });
 // "Go back" at the top of the setup and form screens.
 document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => {
-  if (b.dataset.back === 'setup' || b.dataset.back === 'details') goHome(); else window.FormFill.goBack();
+  if (b.dataset.back === 'setup' || b.dataset.back === 'details') goHome();
+  else if (b.dataset.back.startsWith('paper')) window.Paper.goBack();
+  else window.FormFill.goBack();
 }));
 $('btn-home-form').addEventListener('click', () => window.FormFill.start());
+$('btn-home-letter').addEventListener('click', () => window.Letters.open());
+$('btn-home-paper').addEventListener('click', () => { window.Paper.open(); checkSarvam(); });
 document.querySelectorAll('.pick-head').forEach((h) => h.addEventListener('click', () => {
   state.pickOpen = state.pickOpen === h.dataset.who ? null : h.dataset.who;
   renderSetup();

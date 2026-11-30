@@ -224,16 +224,16 @@
       return [];
     });
 
-    flow('without Sarvam: talk screen says there is a problem on our side, with no setup words', async (app) => {
+    flow('without a key: the talk screen says the AI key is not set (see .env.example), without naming Sarvam', async (app) => {
       await startTalk(app);
-      await waitFor(() => $$(app, '#notice-text').textContent.includes('हमारी तरफ़ से'), 'the notice');
+      await waitFor(() => $$(app, '#notice-text').textContent.includes('.env.example'), 'the notice');
       if (/Sarvam|start\.command|SARVAM/.test($$(app, '#notice-text').textContent)) return ['setup words shown: ' + $$(app, '#notice-text').textContent];
       app.say('नमस्ते');
       $$(app, '#mic-a').click();
       await waitFor(() => $$(app, '#chat .msg-tr.failed'), 'a failed message');
       const problems = [];
       if (app.fake.listens < 1) problems.push('browser recognition not used');
-      if (!$$(app, '#chat .msg-tr.failed').textContent.includes('हमारी तरफ़ से')) problems.push('reason: ' + $$(app, '#chat .msg-tr.failed').textContent);
+      if (!$$(app, '#chat .msg-tr.failed').textContent.includes('.env.example')) problems.push('reason: ' + $$(app, '#chat .msg-tr.failed').textContent);
       return problems;
     }, '&voice=on');
 

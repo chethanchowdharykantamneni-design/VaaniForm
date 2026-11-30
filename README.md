@@ -59,7 +59,21 @@ If it looks like a fraud, the app asks **"Who sent you this message?"**: My bank
 
 **Easier to use** (in Settings): a soft beep and a short vibration when listening starts and stops, large text with high contrast, a microphone picker with a 5-second test, and voice read-aloud (off by default).
 
-## Run it
+## Run it with Docker (one command)
+
+```
+docker compose up --build
+```
+
+Then open **http://localhost:3000**. The app starts and shows its main screen without any key. Voice and AI features need a Sarvam AI key; without one, they show "The AI key is not set". To add it:
+
+```
+cp .env.example .env
+```
+
+Then put your key in `.env` (`SARVAM_API_KEY=...`) and run `docker compose up --build` again. The key stays on the server and never reaches the browser.
+
+## Run it without Docker
 
 You need [Node.js](https://nodejs.org) and a Sarvam AI key.
 

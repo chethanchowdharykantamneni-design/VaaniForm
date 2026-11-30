@@ -10,7 +10,7 @@
 //   POST /sarvam/transliterate   → https://api.sarvam.ai/transliterate   (JSON)
 //   POST /sarvam/v2/chat/completions → https://api.sarvam.ai/v2/chat/completions (gemma4 reads form photos)
 //
-// Safety: listens on 127.0.0.1 only; proxy calls are accepted only from the app's own
+// Safety: listens on 127.0.0.1 only (in Docker, HOST=0.0.0.0 inside the container); proxy calls are accepted only from the app's own
 // pages (same origin), so another website cannot spend the credits; dotfiles (.env),
 // .git, node_modules and package files are never served.
 
@@ -21,8 +21,10 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 8765;
-const HOST = '127.0.0.1';
-const KEY = process.env.SARVAM_API_KEY || '';
+// 127.0.0.1 on a Mac; docker-compose.yml sets HOST=0.0.0.0 so the container's port can be opened.
+const HOST = process.env.HOST || '127.0.0.1';
+// The placeholder from .env.example ("your_sarvam_api_key_here") counts as no key.
+const KEY = /^your[_-]/i.test(process.env.SARVAM_API_KEY || '') ? '' : (process.env.SARVAM_API_KEY || '').trim();
 const SARVAM = 'https://api.sarvam.ai';
 const MAX_BODY = 25 * 1024 * 1024;   // a phone photo or a short PDF
 // share.command sets this: the app is also reachable through a Cloudflare quick tunnel
@@ -68,6 +70,8 @@ function fromOurPage(req) {
   const origin = req.headers.origin;
   const ours = [`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`];
   if (origin && ours.includes(origin)) return true;
+  // The app's own page at whatever address the server was opened by (Docker: http://<host>:3000).
+  if (origin && origin === 'http://' + req.headers.host && req.headers['sec-fetch-site'] !== 'cross-site') return true;
   // Through a tunnel (Cloudflare, localhost.run): only the app's own page at that https link.
   if (TUNNEL && origin && /^https:\/\/[a-z0-9.-]+$/.test(origin)) {
     const site = req.headers['sec-fetch-site'];
@@ -172,6 +176,6 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`VaaniForm at http://localhost:${PORT}/  (Sarvam key ${KEY ? 'loaded from .env' : 'NOT set: add SARVAM_API_KEY to .env'})`);
+  console.log(`VaaniForm at http://localhost:${PORT}/  (Sarvam key ${KEY ? 'loaded' : 'NOT set: the app works, but voice and AI features need SARVAM_API_KEY in .env'})`);
   if (TUNNEL) console.log(`Phone link mode: at most ${LIMIT_PER_MIN} Sarvam requests a minute per visitor.`);
 });

@@ -380,7 +380,7 @@ const I18N = {
   send: { hi: 'अनुवाद करें', te: 'అనువదించు', en: 'Translate' },
   cancel: { hi: 'रद्द करें', te: 'రద్దు', en: 'Cancel' },
   saidBy: { hi: '{lang} में कहा', te: '{lang}లో చెప్పారు', en: 'Said in {lang}' },
-  needSarvam: { hi: "माफ़ कीजिए, हमारी तरफ़ से कोई दिक्कत हुई। कृपया थोड़ी देर बाद फिर से कोशिश करें।", te: "క్షమించండి, మా వైపు నుండి ఏదో సమస్య వచ్చింది. దయచేసి కొద్దిసేపటి తర్వాత మళ్ళీ ప్రయత్నించండి.", en: "Sorry, there was a problem on our side. Please try again in a little while." },
+  needSarvam: { hi: "AI की कुंजी (key) सेट नहीं है, इसलिए आवाज़ और AI वाली सुविधाएँ बंद हैं। .env फ़ाइल में कुंजी डालें (.env.example देखें) और ऐप फिर से शुरू करें।", te: "AI కీ (key) సెట్ చేయలేదు, అందుకే వాయిస్, AI సౌకర్యాలు పనిచేయవు. .env ఫైల్‌లో కీని చేర్చండి (.env.example చూడండి), యాప్‌ను మళ్ళీ ప్రారంభించండి.", en: "The AI key is not set, so voice and AI features are off. Add the key to the .env file (see .env.example) and restart the app." },
   privacyNote: {
     hi: 'जो बोला जाता है, उसे सुनने, अनुवाद करने और बोलने के लिए AI को भेजा जाता है। कुछ भी सहेजा नहीं जाता।',
     te: 'చెప్పినదాన్ని వినడానికి, అనువదించడానికి, పలకడానికి AIకి పంపుతాము. ఏదీ దాచబడదు.',

@@ -192,7 +192,7 @@
           </div>
         </div>
       </div>
-      <p class="privacy" data-t="formPrivacy">The photo is sent to Sarvam AI only to find the boxes.</p>
+      <p class="privacy" data-t="formPrivacy">The photo is sent to our AI only to find the boxes.</p>
     </section>
 
     <!-- Form 3: check the photo, send it, read it, confirm the form -->
@@ -240,7 +240,7 @@
           </div>
         </div>
       </div>
-      <p class="privacy" data-t="paperPrivacy">The photo is sent to Sarvam AI only to read it, and is not saved.</p>
+      <p class="privacy" data-t="paperPrivacy">The photo is sent to our AI only to read it, and is not saved.</p>
     </section>
 
     <!-- Read a paper 2: send it, read it, explain it, ask about it -->
@@ -316,7 +316,7 @@
             </div>
           </div>
         </div>
-        <p class="privacy" data-t="msgPrivacy">The message is sent to Sarvam AI only to check it, and is not saved.</p>
+        <p class="privacy" data-t="msgPrivacy">The message is sent to our AI only to check it, and is not saved.</p>
       </div>
       <div id="msg-paste" class="msg-paste" hidden>
         <h1 class="screen-title" data-t="msgPasteHeading">Paste the message here</h1>
@@ -324,11 +324,11 @@
         <textarea id="msg-text" class="msg-text" rows="7"></textarea>
         <button id="btn-msg-paste" class="btn btn-ghost btn-block" type="button"><span aria-hidden="true">📋</span> <span data-t="msgPasteBtn">Paste</span></button>
         <button id="btn-msg-check" class="btn btn-primary btn-block" type="button"><span aria-hidden="true">🔍</span> <span data-t="msgCheck">Check this message</span></button>
-        <p class="privacy" data-t="msgPrivacyText">Long numbers and OTPs are hidden before the message is sent to Sarvam AI. Nothing is saved.</p>
+        <p class="privacy" data-t="msgPrivacyText">Long numbers and OTPs are hidden before the message is sent to our AI. Nothing is saved.</p>
       </div>
       <div id="msg-photo" class="check-ask" hidden>
         <figure class="doc-preview"><div id="msg-preview" class="preview-box"></div></figure>
-        <p class="check-message" data-t="msgSendAsk">Send this screenshot to Sarvam AI to check it? It is not saved.</p>
+        <p class="check-message" data-t="msgSendAsk">Send this screenshot to our AI to check it? It is not saved.</p>
         <div class="two-buttons">
           <button id="btn-msg-photo-no" class="btn btn-ghost" type="button" data-t="msgPhotoNo">No, go back</button>
           <button id="btn-msg-photo-yes" class="btn btn-primary" type="button" data-t="msgPhotoYes">Yes, check it</button>
@@ -523,7 +523,7 @@
       <button id="btn-onemic" class="pill onemic-pill" type="button" aria-pressed="false"><span aria-hidden="true">🎙</span> <span data-t="oneMic">One mic for both</span></button>
       <ol id="chat" class="chat" aria-live="polite"></ol>
       <p id="chat-empty" class="chat-empty" data-t="emptyHint">Each person taps their own button and speaks.</p>
-      <p class="privacy" data-t="privacyNote">What is said is sent to Sarvam AI to hear, translate and speak it. Nothing is saved.</p>
+      <p class="privacy" data-t="privacyNote">What is said is sent to our AI to hear, translate and speak it. Nothing is saved.</p>
       <button id="btn-clear" class="link-btn clear-btn" hidden></button>
     </section>
   </main>
@@ -664,7 +664,7 @@
     <label for="voice-engine" data-t="voiceEngine">Voice engine</label>
     <select id="voice-engine">
       <option value="auto" data-t="engineAuto">Automatic</option>
-      <option value="sarvam" data-t="engineSarvam">Natural voice (Sarvam AI)</option>
+      <option value="sarvam" data-t="engineSarvam">Natural voice (AI)</option>
       <option value="device" data-t="engineDevice">This device’s voice</option>
     </select>
     <label for="voice-style" data-t="voiceStyle">Voice style</label>
@@ -682,7 +682,7 @@
     <h3 data-t="sttHeading">Speech recognition</h3>
     <select id="stt-engine" aria-label="Speech recognition">
       <option value="auto" data-t="sttAuto">Automatic</option>
-      <option value="sarvam" data-t="sttSarvam">Sarvam AI</option>
+      <option value="sarvam" data-t="sttSarvam">AI</option>
       <option value="device" data-t="sttDevice">This device’s browser</option>
     </select>
 
@@ -693,12 +693,12 @@
     <button id="mic-test" type="button"><span aria-hidden="true">🎙</span> <span data-t="micTest">Test the microphone</span></button>
     <div class="level-meter" id="mic-test-meter" hidden aria-hidden="true"><span id="mic-test-level"></span></div>
     <p id="mic-test-result" class="fine" aria-live="polite"></p>
-    <p class="fine" data-t="micNote">Used when Sarvam listens. The browser’s own listening uses the Mac’s input in System Settings → Sound.</p>
+    <p class="fine" data-t="micNote">Used when the AI listens. The browser’s own listening uses the Mac’s input in System Settings → Sound.</p>
 
-    <h3 data-t="sarvamHeading">Sarvam AI</h3>
+    <h3 data-t="sarvamHeading">AI service</h3>
     <p id="sarvam-status" class="sarvam-status"></p>
     <div id="sarvam-key-fields">
-      <label for="sarvam-key" data-t="sarvamKeyLabel">Sarvam API key</label>
+      <label for="sarvam-key" data-t="sarvamKeyLabel">AI service API key</label>
       <input id="sarvam-key" type="password" autocomplete="off" spellcheck="false">
       <label class="check"><input id="sarvam-remember" type="checkbox"> <span data-t="sarvamRemember">Remember on this computer</span></label>
       <div class="settings-buttons">

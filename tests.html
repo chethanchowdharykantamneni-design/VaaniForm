@@ -215,24 +215,25 @@
       return [];
     });
 
-    flow('refused key: says to check SARVAM_API_KEY', async (app) => {
+    flow('refused key: says there was a problem on our side', async (app) => {
       await startTalk(app);
       app.w.fakeSarvam.translateFail = 403;
       app.say('नमस्ते');
       $$(app, '#mic-a').click();
-      await waitFor(() => $$(app, '#notice-text').textContent.includes('SARVAM_API_KEY'), 'the notice');
+      await waitFor(() => app.VF.state.noticeKey === 'sttBadKey' && $$(app, '#notice-text').textContent.includes('हमारी तरफ़ से'), 'the notice');
       return [];
     });
 
-    flow('without Sarvam: talk screen says how to set it up', async (app) => {
+    flow('without Sarvam: talk screen says there is a problem on our side, with no setup words', async (app) => {
       await startTalk(app);
-      await waitFor(() => $$(app, '#notice-text').textContent.includes('start.command'), 'the setup notice');
+      await waitFor(() => $$(app, '#notice-text').textContent.includes('हमारी तरफ़ से'), 'the notice');
+      if (/Sarvam|start\.command|SARVAM/.test($$(app, '#notice-text').textContent)) return ['setup words shown: ' + $$(app, '#notice-text').textContent];
       app.say('नमस्ते');
       $$(app, '#mic-a').click();
       await waitFor(() => $$(app, '#chat .msg-tr.failed'), 'a failed message');
       const problems = [];
       if (app.fake.listens < 1) problems.push('browser recognition not used');
-      if (!$$(app, '#chat .msg-tr.failed').textContent.includes('start.command')) problems.push('reason: ' + $$(app, '#chat .msg-tr.failed').textContent);
+      if (!$$(app, '#chat .msg-tr.failed').textContent.includes('हमारी तरफ़ से')) problems.push('reason: ' + $$(app, '#chat .msg-tr.failed').textContent);
       return problems;
     }, '&voice=on');
 

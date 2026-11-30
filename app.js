@@ -105,6 +105,11 @@ window.addEventListener('sarvam-proxy', (e) => {
 });
 
 // Translation needs Sarvam (the local proxy, or a pasted key). Say so on the talk screen.
+// Send a message on WhatsApp: it opens with the text ready, and you choose who gets it.
+function sendWhatsApp(text) {
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+}
+
 async function checkSarvam() {
   if (window.sarvamProxyCheck) await window.sarvamProxyCheck;
   if (location.protocol === 'file:') showNotice('fileOriginTip');
@@ -121,11 +126,11 @@ async function checkSarvam() {
 
 // ---------- Screens ----------
 
-const SCREENS = ['welcome', 'home', 'details', 'setup', 'talk', 'letter-type', 'paper-upload', 'paper', 'form-lang', 'form-upload', 'form-check', 'form-fill', 'form-done'];
+const SCREENS = ['welcome', 'home', 'details', 'setup', 'talk', 'letter-type', 'paper-upload', 'paper', 'message', 'form-lang', 'form-upload', 'form-check', 'form-fill', 'form-done'];
 // Microphone notices only where a microphone is used; other notices on any working screen.
 const MIC_NOTICES = ['micDenied', 'micUnavailable', 'micInsecure'];
 const noticesShown = () => state.screen === 'talk' || state.screen === 'form-fill' || state.screen === 'paper' ||
-  (state.screen.startsWith('form-') && !MIC_NOTICES.includes(state.noticeKey));
+  ((state.screen.startsWith('form-') || state.screen === 'message') &&!MIC_NOTICES.includes(state.noticeKey));
 
 function show(screen) {
   if (state.screen !== screen) { const s = document.querySelector('.screens'); if (s) s.scrollTop = 0; }
@@ -139,6 +144,7 @@ function show(screen) {
   if (screen !== 'home' && state.listeningWho === 'home') { listenRun++; voiceManager.stopListening(); state.listeningWho = null; }
   if (screen !== 'home') state.homeError = '';
   if (screen !== 'paper' && screen !== 'paper-upload' && window.Paper && window.Paper.state.source) window.Paper.leave();
+  if (screen !== 'message' && window.Message && window.Message.state.stage !== 'pick') window.Message.leave();
   if (screen !== 'talk') closeType();
   render();
   explainScreen();
@@ -151,6 +157,7 @@ function goHome() {
   state.listeningWho = null;
   if (window.FormFill) window.FormFill.leave();
   if (window.Paper) window.Paper.leave();
+  if (window.Message) window.Message.leave();
   if (window.Details) window.Details.stop();
   if (state.noticeKey === 'needSarvam' || state.noticeKey === 'fileOriginTip') showNotice('');
   show('home');
@@ -182,6 +189,7 @@ function render() {
   if (state.screen === 'welcome') renderWelcome();
   if (state.screen === 'letter-type' && window.Letters) window.Letters.render();
   if (state.screen === 'paper' && window.Paper) window.Paper.render();
+  if (state.screen === 'message' && window.Message) window.Message.render();
 }
 
 // ---------- Home: Namaste, three big tiles, and choosing by voice ----------
@@ -222,6 +230,7 @@ function renderHomeDock() {
 
 // What was said on Home, in Hindi, Telugu or English (either script) → which tile.
 const HOME_WORDS = [
+  ['message', ['message', 'sms', 'fraud', 'spam', 'scam', 'sandesh', 'dhokha', 'मैसेज', 'संदेश', 'धोखा', 'फ्रॉड', 'फ़्रॉड', 'स्पैम', 'మెసేజ్', 'సందేశం', 'మోసం', 'ఫ్రాడ్', 'స్పామ్']],
   ['letter', ['letter', 'patra', 'chitthi', 'lekha', 'uttaram', 'पत्र', 'चिट्ठी', 'लेटर', 'లేఖ', 'ఉత్తరం', 'లెటర్']],
   ['paper', ['paper', 'read', 'padh', 'kagaz', 'kaagaz', 'chaduv', 'bill', 'notice', 'काग़ज़', 'कागज', 'पढ़', 'पेपर', 'बिल', 'नोटिस', 'కాగితం', 'పేపర్', 'చదువ', 'చదివ', 'బిల్లు', 'నోటీసు']],
   ['details', ['detail', 'my info', 'saved', 'विवरण', 'जानकारी', 'डिटेल', 'వివరాల', 'వివరాలు', 'డీటెయిల్', 'సమాచారం', 'vivaral', 'jaankari', 'jankari']],
@@ -238,6 +247,7 @@ function openHomeChoice(what) {
   else if (what === 'form') $('btn-home-form').click();
   else if (what === 'letter') $('btn-home-letter').click();
   else if (what === 'paper') $('btn-home-paper').click();
+  else if (what === 'message') { window.Message.open('home'); checkSarvam(); }
   else if (what === 'details') $('btn-home-details').click();
 }
 
@@ -281,7 +291,7 @@ $('btn-home-help').addEventListener('click', openHelp);
 // ---------- Help on every screen ----------
 
 const HELP_KEYS = {
-  welcome: 'helpWelcome', home: 'helpHome', details: 'helpDetails', setup: 'helpSetup', talk: 'helpTalk', 'letter-type': 'helpLetter', 'paper-upload': 'helpPaper', paper: 'helpPaper',
+  welcome: 'helpWelcome', home: 'helpHome', details: 'helpDetails', setup: 'helpSetup', talk: 'helpTalk', 'letter-type': 'helpLetter', 'paper-upload': 'helpPaper', paper: 'helpPaper', message: 'helpMessage',
   'form-lang': 'helpFormLang', 'form-upload': 'helpUpload', 'form-check': 'helpCheck', 'form-fill': 'helpFill', 'form-done': 'helpDone',
 };
 // On form screens, in the language the person is answering in.
@@ -865,11 +875,13 @@ $('btn-home-translate').addEventListener('click', () => { state.pickOpen = 'a'; 
 document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => {
   if (b.dataset.back === 'setup' || b.dataset.back === 'details') goHome();
   else if (b.dataset.back.startsWith('paper')) window.Paper.goBack();
+  else if (b.dataset.back === 'message') window.Message.goBack();
   else window.FormFill.goBack();
 }));
 $('btn-home-form').addEventListener('click', () => window.FormFill.start());
 $('btn-home-letter').addEventListener('click', () => window.Letters.open());
 $('btn-home-paper').addEventListener('click', () => { window.Paper.open(); checkSarvam(); });
+$('btn-paper-message').addEventListener('click', () => window.Message.open('paper'));
 document.querySelectorAll('.pick-head').forEach((h) => h.addEventListener('click', () => {
   state.pickOpen = state.pickOpen === h.dataset.who ? null : h.dataset.who;
   renderSetup();
@@ -1097,4 +1109,4 @@ show(storeGet('ui', '') && chosenThisVisit() ? 'home' : 'welcome');
 // For tests.html.
 window.VF = { state, voiceManager, micManager, voicePrefs, CONFIG, cues };
 // Shared with formfill.js.
-window.App = { state, homeChoice, languageSaid, chooseLanguage, show, goHome, render, showNotice, checkSarvam, voiceManager, micManager, voicePrefs, t, fmt, scriptLang, nativeName, $ };
+window.App = { sendWhatsApp, state, homeChoice, languageSaid, chooseLanguage, show, goHome, render, showNotice, checkSarvam, voiceManager, micManager, voicePrefs, t, fmt, scriptLang, nativeName, $ };

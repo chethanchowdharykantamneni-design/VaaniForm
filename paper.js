@@ -213,6 +213,7 @@
       action: mask(paper.action), warning: mask(paper.warning),
       facts: (paper.facts || []).filter((f) => f && f.value).slice(0, 8).map((f) => ({ label: mask(f.label), value: mask(f.value) })),
       is_form: Boolean(paper.is_form), needs_reply: Boolean(paper.needs_reply), content: mask(paper.content),
+      deadline: paper.warning ? null : parseDate(paper.deadline), deadline_what: mask(paper.deadline_what),
     };
     P.stage = 'done';
     render();
@@ -274,6 +275,84 @@
     if (res.status === 'blocked' || res.status === 'unavailable') P.micError = A.micManager.isDenied() ? 'micDenied' : 'micUnavailable';
     else if (res.status !== 'cancelled') P.micError = res.reason === 'sayAgain' ? 'sayAgain' : 'heardNothing';
     renderMic();
+  }
+
+  // ---------- Send on WhatsApp ----------
+
+  function shareText() {
+    const p = P.paper;
+    const out = ['📄 ' + p.what + (p.from ? ' — ' + p.from : '')];
+    if (p.warning) out.push('', '⚠️ ' + p.warning);
+    if (p.points.length) out.push('', ...p.points.map((s) => '• ' + s));
+    if (p.action) out.push('', '✅ ' + t('paperDoThis') + ': ' + p.action);
+    if (p.facts.length) out.push('', ...p.facts.map((f) => f.label + ': ' + f.value));
+    out.push('', '— VaaniForm');
+    return out.join('\n');
+  }
+
+  // ---------- Remind me before the last date ----------
+
+  // "15-12-2026" → a Date at noon, or null.
+  function parseDate(s) {
+    const m = String(s || '').match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
+    if (!m) return null;
+    const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), 12);
+    return d.getMonth() === Number(m[2]) - 1 ? d : null;
+  }
+  const dmy = (d) => String(d.getDate()).padStart(2, '0') + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + d.getFullYear();
+  const ymd = (d) => d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+  const today = () => { const d = new Date(); d.setHours(12, 0, 0, 0); return d; };
+
+  // The reminder is on the calendar 2 days before the last date (or today, if that is sooner).
+  function reminder() {
+    const p = P.paper;
+    if (!p || !p.deadline || p.deadline < today()) return null;
+    const on = new Date(p.deadline.getTime() - 2 * 86400000);
+    const day = on < today() ? today() : on;
+    const title = (p.deadline_what || p.what) + ' — ' + dmy(p.deadline);
+    const details = [p.what + (p.from ? ' — ' + p.from : ''), p.action].filter(Boolean).join('\n');
+    return { day, title, details, deadline: p.deadline };
+  }
+
+  // A calendar file (iPhone: "Add to Calendar"), with an alert at 9 in the morning.
+  function ics(r) {
+    const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
+    const next = new Date(r.day.getTime() + 86400000);
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+    return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//VaaniForm//EN', 'BEGIN:VEVENT',
+      'UID:' + ymd(r.day) + '-' + Math.random().toString(36).slice(2) + '@vaaniform', 'DTSTAMP:' + stamp,
+      'DTSTART;VALUE=DATE:' + ymd(r.day), 'DTEND;VALUE=DATE:' + ymd(next),
+      'SUMMARY:' + esc(r.title), 'DESCRIPTION:' + esc(r.details),
+      'BEGIN:VALARM', 'TRIGGER:PT9H', 'ACTION:DISPLAY', 'DESCRIPTION:' + esc(r.title), 'END:VALARM',
+      'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n');
+  }
+
+  // Google Calendar with the reminder filled in (Android and computers).
+  function googleLink(r) {
+    const next = new Date(r.day.getTime() + 86400000);
+    return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(r.title) +
+      '&dates=' + ymd(r.day) + '/' + ymd(next) + '&details=' + encodeURIComponent(r.details);
+  }
+
+  const isIPhone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  function remind() {
+    const r = reminder();
+    if (!r) return;
+    if (isIPhone()) {
+      const url = URL.createObjectURL(new Blob([ics(r)], { type: 'text/calendar' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'vaaniform-reminder.ics';
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } else {
+      window.open(googleLink(r), '_blank', 'noopener');
+    }
+    P.reminded = dmy(r.day);
+    render();
   }
 
   // ---------- Leaving ----------
@@ -372,6 +451,11 @@
       const pair = document.createElement('div'); pair.className = 'qa-pair'; pair.append(q, a);
       qa.append(pair);
     }
+    const r = reminder();
+    $('btn-paper-remind').hidden = !r;
+    if (r) $('btn-paper-remind-text').textContent = fmt('paperRemind', { date: dmy(r.deadline) });
+    $('paper-reminded').hidden = !P.reminded;
+    $('paper-reminded').textContent = P.reminded ? fmt('paperReminded', { date: P.reminded }) : '';
     $('btn-paper-fill').hidden = !p.is_form;
     $('btn-paper-letter').hidden = !p.needs_reply || p.is_form;
     renderMic();
@@ -387,9 +471,11 @@
   $('paper-mic').addEventListener('click', onMic);
   document.querySelectorAll('[data-paper-q]').forEach((b) => b.addEventListener('click', () => { vm.stopSpeaking(); ask(t(b.dataset.paperQ)); }));
   $('btn-paper-fill').addEventListener('click', fillIt);
+  $('btn-paper-whatsapp').addEventListener('click', () => A.sendWhatsApp(shareText()));
+  $('btn-paper-remind').addEventListener('click', remind);
   $('btn-paper-letter').addEventListener('click', writeReply);
   $('btn-paper-done').addEventListener('click', () => A.goHome());
   window.addEventListener('pagehide', deletePhoto);
 
-  window.Paper = { open, render, renderMic, leave, goBack, mask, sayable, drawSample, get state() { return P; } };
+  window.Paper = { open, render, renderMic, leave, goBack, mask, sayable, drawSample, shareText, reminder, ics, googleLink, parseDate, get state() { return P; } };
 })();

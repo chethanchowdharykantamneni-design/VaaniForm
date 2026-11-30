@@ -610,6 +610,7 @@ async function sarvamReadPaper(imageDataUrl, lang) {
       points: ['[paper ' + lang + '] Units used: 142', '[paper ' + lang + '] Amount due: ₹1,240'],
       action: '[paper ' + lang + '] Pay ₹1,240 before 15-12-2026', facts: [{ label: 'Amount', value: '₹1,240' }, { label: 'Pay by', value: '15-12-2026' }],
       warning: '', is_form: false, needs_reply: false, content: 'Electricity bill. Amount due Rs 1,240. Due date 15-12-2026.',
+      deadline: '15-12-2026', deadline_what: '[paper ' + lang + '] Pay ₹1,240',
     };
   }
   const language = LANG_NAMES[lang] || 'English';
@@ -626,9 +627,9 @@ async function sarvamReadPaper(imageDataUrl, lang) {
           readable: { type: 'boolean' }, what: str, from: str,
           points: { type: 'array', items: str }, action: str,
           facts: { type: 'array', items: { type: 'object', properties: { label: str, value: str }, required: ['label', 'value'], additionalProperties: false } },
-          warning: str, is_form: { type: 'boolean' }, needs_reply: { type: 'boolean' }, content: str,
+          warning: str, is_form: { type: 'boolean' }, needs_reply: { type: 'boolean' }, content: str, deadline: str, deadline_what: str,
         },
-        required: ['readable', 'what', 'from', 'points', 'action', 'facts', 'warning', 'is_form', 'needs_reply', 'content'],
+        required: ['readable', 'what', 'from', 'points', 'action', 'facts', 'warning', 'is_form', 'needs_reply', 'content', 'deadline', 'deadline_what'],
         additionalProperties: false,
       } },
     },
@@ -650,6 +651,8 @@ async function sarvamReadPaper(imageDataUrl, lang) {
           '- is_form: true if this paper is a form with boxes to fill in.\n' +
           '- needs_reply: true if it asks the reader to write or send a letter or application.\n' +
           '- content: the paper\'s important text in English, faithfully, at most 1200 characters, to answer questions later.\n' +
+          '- deadline: the last date by which the reader must do something (pay, visit, reply), as DD-MM-YYYY, exactly as on the paper; empty if there is none or it is a fraud.\n' +
+          '- deadline_what: what must be done by then, in a few words in ' + language + ' (for example "Pay the electricity bill ₹1,240"); empty if no deadline.\n' +
           'Rules: use ONLY what is on the paper; never guess or invent amounts, dates, names or offices; if a part cannot be read, say so. ' +
           'Write any Aadhaar, PAN, bank account or card number with only its last 4 digits, like XXXX 1234. ' +
           'Do not give legal, medical or money advice beyond what the paper says.' },
@@ -697,6 +700,70 @@ async function sarvamAskPaper(question, paper, lang) {
     .replace(/<think>[\s\S]*?<\/think>/g, '').trim();
   if (!text) throw new SarvamError('No answer', 200, 'empty');
   return text.slice(0, 600);
+}
+
+// Is this message a fraud? Checks a phone message (pasted text, or a screenshot) and explains
+// it in the reader's language. The verdict is "fraud", "suspicious" or "no_signs" (never
+// "safe": a clever fraud can be missed). Long numbers in pasted text are hidden before sending.
+// Returns { readable, verdict, what, claims_from, reasons[], action }.
+async function sarvamCheckMessage(message, lang) {
+  if (FAKE_SARVAM) {
+    (window.fakeSarvam.messageRequests = window.fakeSarvam.messageRequests || []).push({ language: lang, text: message.text || '', image: message.image ? message.image.length : 0 });
+    await new Promise((r) => setTimeout(r, 20));
+    if (window.fakeSarvam.messageFail) throw new SarvamError('Fake message error', window.fakeSarvam.messageFail);
+    if (window.fakeSarvam.message) return window.fakeSarvam.message;
+    const bad = /otp|kyc|block|lottery|prize|http/i.test(message.text || '') || Boolean(message.image);
+    return bad
+      ? { readable: true, verdict: 'fraud', what: '[message ' + lang + '] Asks you to update KYC', claims_from: 'A bank',
+        reasons: ['[message ' + lang + '] Asks for an OTP', '[message ' + lang + '] Says the account will be blocked today'],
+        action: '[message ' + lang + '] Do not click the link or share the OTP' }
+      : { readable: true, verdict: 'no_signs', what: '[message ' + lang + '] Money taken from your account', claims_from: 'Your bank',
+        reasons: ['[message ' + lang + '] It only gives information'], action: '' };
+  }
+  const language = LANG_NAMES[lang] || 'English';
+  const str = { type: 'string' };
+  const prompt =
+    'You help elderly people and first-time phone users in India decide whether a message they received (SMS, WhatsApp or email) is a fraud. ' +
+    'Explain in ' + language + ', in its own script, in very simple, everyday words, as you would to an elderly person.\n' +
+    '- readable: false if there is no message to check; then leave the rest empty.\n' +
+    '- verdict: "fraud" if it clearly shows signs of a scam: asks for an OTP, PIN, password, CVV or card details; asks to click a link to update KYC, unblock an account or claim money; ' +
+    'threatens to block an account, cut electricity or arrest today ("digital arrest"); offers a prize, lottery, refund, loan or job for a fee; asks to pay or send money to a person or UPI ID; ' +
+    'asks to install an app or share the screen; comes from a personal mobile number while claiming to be a bank, company or government office; urgent pressure; spelling mistakes in a company name or web address. ' +
+    '"suspicious" if some signs are there but it is not clear. "no_signs" if it only gives information (for example a bank debit alert, a delivery update or an OTP they asked for themselves) and asks for nothing risky.\n' +
+    '- what: what the message says or wants, in one short sentence.\n' +
+    '- claims_from: who the message says it is from (a bank, a company, an office, a person), or empty.\n' +
+    '- reasons: 2 to 4 short sentences on why you decided this; for fraud, name the exact warning signs in this message.\n' +
+    '- action: what the reader should do, in one or two short sentences. For fraud or suspicious: do not click the link, do not reply or call the number in the message, never share an OTP or PIN, ' +
+    'and check by calling the number on your bank card or passbook, or ask at your branch. For no_signs: empty, or a short helpful step if the message asks for one.\n' +
+    'Rules: use ONLY what is in the message; never invent details. Write any Aadhaar, PAN, account or card number with its last 4 digits only. ' +
+    'Never say the message is "safe" or "real": you can only say that you found no signs of fraud.';
+  const content = message.image
+    ? [{ type: 'text', text: prompt + '\nThe message is in this screenshot or photo.' }, { type: 'image_url', image_url: { url: message.image } }]
+    : prompt + '\nThe message:\n"""\n' + String(message.text || '').slice(0, 3000) + '\n"""';
+  const body = {
+    model: SARVAM.visionModel,
+    temperature: 0.1,
+    max_tokens: 2000,
+    response_format: {
+      type: 'json_schema',
+      json_schema: { name: 'message_check', strict: true, schema: {
+        type: 'object',
+        properties: {
+          readable: { type: 'boolean' }, verdict: { type: 'string', enum: ['fraud', 'suspicious', 'no_signs'] },
+          what: str, claims_from: str, reasons: { type: 'array', items: str }, action: str,
+        },
+        required: ['readable', 'verdict', 'what', 'claims_from', 'reasons', 'action'],
+        additionalProperties: false,
+      } },
+    },
+    messages: [{ role: 'user', content }],
+  };
+  const res = await sarvamPost(SARVAM.proxyVision, SARVAM.visionUrl, JSON.stringify(body), { 'content-type': 'application/json' }, { timeoutMs: 90000 });
+  if (!res.ok) throw await sarvamError(res);
+  const data = await res.json();
+  const choice = data.choices && data.choices[0];
+  if (!choice || choice.finish_reason === 'length') throw new SarvamError('The message check stopped early', 200, 'length');
+  return JSON.parse(choice.message.content);
 }
 
 async function sarvamReadForm(imageDataUrl, lang) {
@@ -771,6 +838,7 @@ window.sarvamTransliterate = sarvamTransliterate;
 window.sarvamReadForm = sarvamReadForm;
 window.sarvamReadPaper = sarvamReadPaper;
 window.sarvamAskPaper = sarvamAskPaper;
+window.sarvamCheckMessage = sarvamCheckMessage;
 window.normaliseReadForm = normaliseReadForm;
 window.SARVAM_LOCALES = SARVAM_LOCALES;
 window.sarvamTranslate = sarvamTranslate;

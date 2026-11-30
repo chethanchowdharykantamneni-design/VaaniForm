@@ -1193,6 +1193,7 @@
     const wrap = $('overlay-wrap');
     wrap.classList.toggle('letter-wrap', Boolean(F.letter));
     $('letter-readback').hidden = !F.letter;
+    $('btn-letter-whatsapp').hidden = !F.letter;
     if (F.letter) { renderLetter(); return; }
     for (const id of ['btn-preview-pdf', 'btn-download-pdf', 'btn-print', 'btn-share-pdf']) $(id).disabled = false;
     $('letter-ai-note').hidden = true;
@@ -1343,7 +1344,7 @@
     note.textContent = !F.ai ? '' : F.ai.failed ? t('letterAiFailed') : t('letterAiNote');
     note.classList.toggle('error', Boolean(F.ai && F.ai.failed));
     $('btn-letter-rewrite').hidden = loading || !sarvamReady();
-    for (const id of ['btn-preview-pdf', 'btn-download-pdf', 'btn-print', 'btn-share-pdf', 'btn-letter-listen']) $(id).disabled = loading;
+    for (const id of ['btn-preview-pdf', 'btn-download-pdf', 'btn-print', 'btn-share-pdf', 'btn-letter-listen', 'btn-letter-whatsapp']) $(id).disabled = loading;
     $('letter-readback').hidden = loading;
     $('letter-readback-text').textContent = loading ? '' : letterReadback();
     $('letter-readback-text').lang = A.scriptLang(F.lang);
@@ -1562,6 +1563,8 @@
   $('btn-finish-form').addEventListener('click', finishAndDelete);
   $('btn-letter-listen').addEventListener('click', readLetterBack);
   $('btn-letter-rewrite').addEventListener('click', () => writeLetter(true));
+  // The letter as text (account number masked), for a family member to read or print.
+  $('btn-letter-whatsapp').addEventListener('click', () => A.sendWhatsApp(window.Letters.plainText(letterBlocks(F.letter.lang, false)) + '\n\n— VaaniForm'));
   $('btn-save-yes').addEventListener('click', () => { window.Details.saveMany(F.saveOffer || []); F.saveDone = true; renderSaveOffer(); });
   $('btn-save-no').addEventListener('click', () => { F.saveOffer = []; renderSaveOffer(); });
   window.addEventListener('pagehide', deletePhoto);

@@ -224,6 +224,8 @@
       <button type="button" class="back-btn" data-back="paper-upload"><span aria-hidden="true">←</span> <span data-t="goBack">Go back</span></button>
       <h1 class="screen-title" data-t="paperHeading">Which paper should I read?</h1>
       <p class="muted" data-t="paperTip">A bill, a bank or government notice, a letter, or a message on your phone. Keep the whole paper in the photo.</p>
+      <button id="btn-paper-message" class="msg-entry" type="button"><span class="msg-entry-icon" aria-hidden="true">🛡️</span>
+        <span><strong data-t="msgEntry">Got a message? Is it a fraud?</strong><br><span data-t="msgEntryDesc">Check an SMS or WhatsApp message</span></span><span class="card-go" aria-hidden="true">›</span></button>
       <div class="upload-area">
         <label class="btn btn-primary btn-block file-btn"><span aria-hidden="true">📷</span> <span data-t="takePhoto">Take a Photo</span>
           <input id="paper-camera" type="file" accept="image/*" capture="environment" class="visually-hidden"></label>
@@ -266,7 +268,12 @@
           <p id="paper-action-text"></p>
         </div>
         <div id="paper-facts" class="paper-facts"></div>
-        <button id="btn-paper-listen" class="btn btn-ghost btn-block" type="button"><span aria-hidden="true">🔊</span> <span data-t="paperListen">Read it again</span></button>
+        <button id="btn-paper-remind" class="btn btn-remind btn-block" type="button" hidden><span aria-hidden="true">📅</span> <span id="btn-paper-remind-text"></span></button>
+        <p id="paper-reminded" class="paper-reminded" hidden></p>
+        <div class="two-buttons">
+          <button id="btn-paper-listen" class="btn btn-ghost" type="button"><span aria-hidden="true">🔊</span> <span data-t="paperListen">Read it again</span></button>
+          <button id="btn-paper-whatsapp" class="btn btn-whatsapp" type="button"><span aria-hidden="true">💬</span> <span data-t="whatsappSend">Send on WhatsApp</span></button>
+        </div>
         <div class="paper-ask-box">
           <button id="paper-mic" class="talk-mic paper-mic" type="button" data-state="idle" aria-pressed="false">
             <span class="mic-rings" aria-hidden="true"></span>
@@ -286,6 +293,84 @@
         <p class="privacy" data-t="paperOnlySays">I explain only what the paper says. For advice, ask the office, bank or doctor.</p>
         <div class="sticky-actions">
           <button id="btn-paper-done" class="btn btn-primary btn-block" type="button" data-t="paperDone">Done</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Is this message a fraud? -->
+    <section id="s-message" class="screen" hidden>
+      <button type="button" class="back-btn" data-back="message"><span aria-hidden="true">←</span> <span data-t="goBack">Go back</span></button>
+      <div id="msg-pick">
+        <h1 class="screen-title" data-t="msgHeading">Is this message a fraud?</h1>
+        <p class="muted" data-t="msgTip">Show me a message you got on SMS, WhatsApp or email. I will tell you if it looks like a fraud.</p>
+        <div class="upload-area">
+          <label class="btn btn-primary btn-block file-btn"><span aria-hidden="true">🖼</span> <span data-t="msgScreenshot">Choose a screenshot</span>
+            <input id="msg-file" type="file" accept="image/*" class="visually-hidden"></label>
+          <button id="btn-msg-paste-open" class="btn btn-ghost btn-block" type="button"><span aria-hidden="true">📋</span> <span data-t="msgPasteOpt">Paste the message</span></button>
+          <div class="sample-row">
+            <span class="sample-label" data-t="paperSamples">Try a sample</span>
+            <div class="sample-buttons">
+              <button class="btn btn-ghost" type="button" data-msg-sample="kyc"><span aria-hidden="true">🏦</span> <span data-t="msgSampleKyc">KYC message</span></button>
+              <button class="btn btn-ghost" type="button" data-msg-sample="prize"><span aria-hidden="true">🎁</span> <span data-t="msgSamplePrize">Prize message</span></button>
+              <button class="btn btn-ghost" type="button" data-msg-sample="alert"><span aria-hidden="true">💳</span> <span data-t="msgSampleAlert">Bank alert</span></button>
+            </div>
+          </div>
+        </div>
+        <p class="privacy" data-t="msgPrivacy">The message is sent to Sarvam AI only to check it, and is not saved.</p>
+      </div>
+      <div id="msg-paste" class="msg-paste" hidden>
+        <h1 class="screen-title" data-t="msgPasteHeading">Paste the message here</h1>
+        <p class="muted" data-t="msgPasteTip">In SMS or WhatsApp, press and hold the message and tap Copy. Then come back and tap Paste.</p>
+        <textarea id="msg-text" class="msg-text" rows="7"></textarea>
+        <button id="btn-msg-paste" class="btn btn-ghost btn-block" type="button"><span aria-hidden="true">📋</span> <span data-t="msgPasteBtn">Paste</span></button>
+        <button id="btn-msg-check" class="btn btn-primary btn-block" type="button"><span aria-hidden="true">🔍</span> <span data-t="msgCheck">Check this message</span></button>
+        <p class="privacy" data-t="msgPrivacyText">Long numbers and OTPs are hidden before the message is sent to Sarvam AI. Nothing is saved.</p>
+      </div>
+      <div id="msg-photo" class="check-ask" hidden>
+        <figure class="doc-preview"><div id="msg-preview" class="preview-box"></div></figure>
+        <p class="check-message" data-t="msgSendAsk">Send this screenshot to Sarvam AI to check it? It is not saved.</p>
+        <div class="two-buttons">
+          <button id="btn-msg-photo-no" class="btn btn-ghost" type="button" data-t="msgPhotoNo">No, go back</button>
+          <button id="btn-msg-photo-yes" class="btn btn-primary" type="button" data-t="msgPhotoYes">Yes, check it</button>
+        </div>
+      </div>
+      <div id="msg-checking" class="check-reading" hidden><span class="spinner-dark" aria-hidden="true"></span> <span data-t="msgChecking">Checking the message…</span></div>
+      <div id="msg-error" class="check-ask" hidden>
+        <p class="check-message error" data-t="msgFailed">I could not check this message. Please try again.</p>
+        <button id="btn-msg-again" class="btn btn-primary btn-block" type="button" data-t="msgTryAgain">Try again</button>
+      </div>
+      <div id="msg-result" class="paper-result" hidden>
+        <div id="msg-verdict" class="msg-verdict" role="alert"><span id="msg-verdict-icon" class="mv-icon" aria-hidden="true"></span> <strong id="msg-verdict-title"></strong></div>
+        <h2 id="msg-what" class="msg-what"></h2>
+        <p id="msg-claims" class="muted"></p>
+        <div id="msg-why">
+          <p class="pa-title msg-why-title" data-t="msgWhy">Why I think so</p>
+          <ul id="msg-reasons" class="paper-points"></ul>
+        </div>
+        <div id="msg-action" class="paper-action">
+          <p class="pa-title" data-t="paperDoThis">What to do</p>
+          <p id="msg-action-text"></p>
+        </div>
+        <p id="msg-safe-note" class="msg-safe-note" data-t="msgNoSignsNote">Still, never share an OTP, PIN or password with anyone. If you are not sure, ask at your bank.</p>
+        <div id="msg-who" class="msg-who">
+          <p class="msg-who-q" data-t="msgWhoAsk">Who sent you this message?</p>
+          <div class="msg-who-buttons">
+            <button class="btn btn-ghost" type="button" data-msg-who="bank" aria-pressed="false" data-t="msgWhoBank">My bank or a company</button>
+            <button class="btn btn-ghost" type="button" data-msg-who="unknown" aria-pressed="false" data-t="msgWhoUnknown">An unknown number</button>
+            <button class="btn btn-ghost" type="button" data-msg-who="known" aria-pressed="false" data-t="msgWhoKnown">Someone I know</button>
+            <button class="btn btn-ghost" type="button" data-msg-who="dontknow" aria-pressed="false" data-t="msgWhoDontKnow">I don’t know</button>
+          </div>
+          <p id="msg-who-advice" class="msg-who-advice" aria-live="polite" hidden></p>
+        </div>
+        <a id="msg-1930" class="btn btn-ghost btn-block msg-1930" href="tel:1930"><span aria-hidden="true">📞</span> <span data-t="msg1930">Lost money? Call 1930 at once</span></a>
+        <div class="two-buttons">
+          <button id="btn-msg-listen" class="btn btn-ghost" type="button"><span aria-hidden="true">🔊</span> <span data-t="paperListen">Read it again</span></button>
+          <button id="btn-msg-whatsapp" class="btn btn-whatsapp" type="button"><span aria-hidden="true">💬</span> <span data-t="whatsappSend">Send on WhatsApp</span></button>
+        </div>
+        <button id="btn-msg-another" class="btn btn-ghost btn-block" type="button" data-t="msgAnother">Check another message</button>
+        <p class="privacy" data-t="msgAiNote">This check is done by AI and can be wrong. If in doubt, ask your bank or your family.</p>
+        <div class="sticky-actions">
+          <button id="btn-msg-done" class="btn btn-primary btn-block" type="button" data-t="paperDone">Done</button>
         </div>
       </div>
     </section>
@@ -393,6 +478,7 @@
         <button id="btn-download-pdf" class="btn btn-ghost"><span aria-hidden="true">⬇</span> <span data-t="downloadPdf">Download PDF</span></button>
         <button id="btn-print" class="btn btn-ghost"><span aria-hidden="true">🖨</span> <span data-t="printForm">Print Form</span></button>
         <button id="btn-share-pdf" class="btn btn-ghost"><span aria-hidden="true">📤</span> <span data-t="sharePdf">Share</span></button>
+        <button id="btn-letter-whatsapp" class="btn btn-whatsapp" type="button" hidden><span aria-hidden="true">💬</span> <span data-t="whatsappSend">Send on WhatsApp</span></button>
         <button id="btn-finish-form" class="btn btn-primary" data-t="finishForm">Finish and delete photo</button>
       </div>
     </section>
@@ -639,6 +725,7 @@
 <script src="formfill.js"></script>
 <script src="letters.js"></script>
 <script src="paper.js"></script>
+<script src="message.js"></script>
 <script src="details.js"></script>
 </body>
 </html>

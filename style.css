@@ -968,3 +968,36 @@ html.big .lt-desc { display: none; }
 .qa-a { margin: 0; align-self: flex-start; max-width: 90%; padding: 10px 12px; font-weight: 600; background: var(--marigold-soft); border-radius: 14px 14px 14px 4px; }
 .qa-a.error { color: var(--error); background: var(--error-soft); }
 #s-paper-upload .sample-buttons { flex-wrap: wrap; }
+
+.btn-whatsapp { color: #fff; background: #1F8F4E; border-color: #1F8F4E; }
+.btn-whatsapp:disabled { opacity: 0.5; }
+.btn-remind { color: var(--marigold-text); background: var(--marigold-soft); border: 2px solid var(--marigold-ring); font-weight: 800; }
+.paper-reminded { margin: -6px 0 0; padding: 10px 14px; color: var(--success); background: var(--success-soft); border-radius: 12px; font-weight: 700; }
+
+/* ---------- Is this message a fraud? ---------- */
+
+.msg-entry { display: flex; align-items: center; gap: 12px; width: 100%; margin: 4px 0 14px; padding: 14px 16px; text-align: left; line-height: 1.35;
+  color: #7F1D1D; background: var(--error-soft); border: 2px solid #FCA5A5; border-radius: 18px; }
+.msg-entry strong { font-size: 1.1rem; }
+.msg-entry-icon { font-size: 1.8rem; }
+.msg-entry .card-go { margin-left: auto; font-size: 1.8rem; }
+.msg-paste { display: flex; flex-direction: column; gap: 12px; }
+.msg-paste .screen-title, .msg-paste .muted { margin: 0; }
+.msg-text { width: 100%; padding: 14px; font-size: 1.1rem; line-height: 1.45; background: var(--surface); border: 2px solid var(--line); border-radius: 16px; resize: vertical; }
+.msg-text:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 4px rgba(55, 48, 163, 0.2); }
+.msg-verdict { display: flex; align-items: center; gap: 12px; padding: 16px 18px; font-size: 1.35rem; line-height: 1.3; border-radius: 18px; border: 3px solid; }
+.msg-verdict[data-verdict="fraud"] { color: #7F1D1D; background: var(--error-soft); border-color: var(--error); }
+.msg-verdict[data-verdict="suspicious"] { color: #78350F; background: var(--amber-soft); border-color: var(--amber); }
+.msg-verdict[data-verdict="no_signs"] { color: #14532D; background: var(--success-soft); border-color: var(--success); }
+.mv-icon { font-size: 2rem; line-height: 1; }
+.msg-what { margin: 0; font-size: 1.25rem; line-height: 1.35; }
+#msg-claims { margin: -8px 0 0; }
+.msg-why-title { margin: 0 0 6px; color: var(--text); }
+.msg-safe-note { margin: 0; padding: 12px 14px; font-weight: 700; background: var(--amber-soft); border-radius: 12px; }
+.msg-who { display: flex; flex-direction: column; gap: 10px; padding: 16px; background: var(--surface); border: 2px solid var(--line); border-radius: 18px; }
+.msg-who-q { margin: 0; font-size: 1.2rem; font-weight: 800; }
+.msg-who-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.msg-who-buttons .btn { min-height: 58px; padding: 8px 10px; font-size: 1rem; }
+.msg-who-buttons .btn[aria-pressed="true"] { color: #fff; background: var(--primary); border-color: var(--primary); }
+.msg-who-advice { margin: 0; padding: 12px 14px; font-weight: 700; line-height: 1.45; background: var(--primary-soft); border-radius: 12px; }
+.msg-1930 { color: #7F1D1D; border-color: #FCA5A5; font-weight: 800; text-decoration: none; }

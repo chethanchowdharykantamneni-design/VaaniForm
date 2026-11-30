@@ -16,8 +16,18 @@
   const A = window.App;
   const $ = A.$;
   const st = A.state;
-  const t = (k) => A.t(k);
-  const fmt = (k, v) => A.fmt(k, v);
+  // The form's own words follow the language chosen for answering, whatever the app
+  // language is: Hindi, Telugu and English from i18n.js; the other languages translated
+  // once by Sarvam (one call) and kept in this browser.
+  const formWords = {};
+  const wordsFor = (lang) => formWords[lang] || (formWords[lang] = storeGet('formWords.' + lang, null) || {});
+  const t = (k) => {
+    const L = F && F.lang;
+    if (!L) return A.t(k);
+    if (UI_LANGS.includes(L)) return t0(k, L);
+    return wordsFor(L)[k] || t0(k, 'en');
+  };
+  const fmt = (k, v = {}) => t(k).replace(/\{(\w+)\}/g, (_, x) => (v[x] == null ? '' : v[x]));
   const vm = A.voiceManager;
 
   const fresh = () => ({
@@ -43,6 +53,16 @@
     typing: false,
     run: 0,
     pdfUrl: null,
+    forMe: null,           // true: for yourself (saved details used and offered); false: someone else
+    prefill: {},           // id → { value, shown } from saved details
+    declined: new Set(),   // saved values the person changed
+    fromSaved: false,
+    saveOffer: null,       // [{ kind, item }] to remember after the form
+    saveDone: false,
+    unsure: '',            // "Did you say …?" text
+    noCount: {},           // id → how many times "no" was said (spelling is offered after 2)
+    spellText: '',         // letters spelled so far
+    explain: null,         // { loading } | { text } | { error }
   });
   let F = fresh();
 
@@ -54,17 +74,60 @@
   const titleCase = (s) => String(s).toLowerCase().replace(/(^|[\s.,-])([a-z])/g, (m, sp, c) => sp + c.toUpperCase());
   const groupDigits = (d) => (d.length === 10 ? d.slice(0, 5) + ' ' + d.slice(5) : d.length === 12 ? d.replace(/(\d{4})(\d{4})(\d{4})/, '$1 $2 $3') : d);
 
-  // The app's own words follow the speaker's language when it has them.
-  function useSpeakerUi() {
-    if (UI_LANGS.includes(F.lang) && !storeGet('ui', '')) st.ui = F.lang;
-  }
 
   // ---------- 1. Language ----------
 
   function start() {
     F = fresh();
     F.lang = st.a || 'hi';
+    F.voiceBefore = A.voicePrefs.on;
+    A.voicePrefs.on = formVoiceOn();
     A.show('form-lang');
+  }
+
+  // Questions and "Is this right?" are read aloud while filling a form, unless turned off
+  // (with the Voice button on a form screen). The translator keeps its own setting.
+  function formVoiceOn() {
+    const p = new URLSearchParams(location.search).get('voice');
+    if (p === 'off') return false;
+    if (p === 'on') return true;
+    return storeGet('formVoice', true);
+  }
+
+  // Words for the languages the app does not carry (Tamil, Kannada, …): ask Sarvam once.
+  const DYNAMIC_KEYS = ['sendPhotoAsk', 'sendYes', 'sendNo', 'blurTip', 'retake', 'useAnyway', 'readFailed', 'readingForm',
+    'boxesFound', 'required', 'leaveBlank', 'keptOnPhone', 'questionOf', 'isThisRight', 'sayAnswer', 'tapToFinish',
+    'understanding', 'writingOnForm', 'notUnderstood', 'sayAgain', 'didYouSay', 'helpLoading', 'helpUnavailable',
+    'spellIntro', 'spellNotUnderstood', 'lengthWrong', 'noDigits', 'mobileInvalid', 'aadhaarInvalid', 'panInvalid',
+    'dateInvalid', 'convertFailed', 'convertSlow', 'helperStopped', 'typeHere', 'forWhom', 'forMe', 'forOther',
+    'fillingSaved', 'blank', 'openingPdf', 'micDenied', 'micUnavailable', 'micInsecure', 'micTryAgain', 'needSarvam',
+    'helperStopped', 'helperBack', 'pdfFirstPageOnly', 'pdfFailed', 'sttFailed', 'sttBadKey', 'sarvamNoCredits', 'sarvamFailed', 'fileOriginTip'];
+  const FORM_SCREENS = '#s-form-upload [data-t], #s-form-check [data-t], #s-form-fill [data-t], #s-form-done [data-t], #form-dock [data-t]';
+  async function prepareWords(lang) {
+    if (UI_LANGS.includes(lang) || !sarvamReady()) return;
+    const have = wordsFor(lang);
+    const keys = new Set(DYNAMIC_KEYS);
+    document.querySelectorAll(FORM_SCREENS).forEach((el) => keys.add(el.dataset.t));
+    const missing = {};
+    for (const k of keys) if (!have[k] && I18N[k]) missing[k] = t0(k, 'en');
+    if (!Object.keys(missing).length) return;
+    try {
+      const words = await sarvamTranslateUi(missing, lang);
+      Object.assign(have, words);
+      storeSet('formWords.' + lang, have);
+      A.render();
+    } catch (e) { console.warn('form words', e); }
+  }
+
+  // The fixed words on the form screens, in the answering language.
+  function renderWords() {
+    if (!F.lang) return;
+    const lang = A.scriptLang(F.lang);
+    document.querySelectorAll(FORM_SCREENS).forEach((el) => {
+      if (!I18N[el.dataset.t]) return;
+      el.textContent = t(el.dataset.t);
+      el.lang = lang;
+    });
   }
 
   function renderLang() {
@@ -100,9 +163,51 @@
     $('overlay-wrap').textContent = '';
   }
 
+  // PDF: draw page 1 as an image with pdf.js (loaded only when a PDF is chosen).
+  const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
+  async function pdfFirstPage(file) {
+    if (window.fakePdf) return { canvas: drawSampleForm(), pages: window.fakePdf.pages || 1 };   // tests
+    const lib = await import(PDFJS + 'pdf.min.mjs');
+    lib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs';
+    const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const page = await doc.getPage(1);
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: Math.min(3, 1600 / Math.max(base.width, base.height)) });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    const pages = doc.numPages;
+    doc.destroy();
+    return { canvas, pages };
+  }
+
+  async function loadPdf(file) {
+    deletePhoto();
+    F.checkAsk = null;
+    F.form = null;
+    F.reading = true;
+    F.readingKey = 'openingPdf';
+    A.show('form-check');
+    let out;
+    try { out = await pdfFirstPage(file); } catch (e) { console.warn(e); F.reading = false; F.readingKey = null; A.showNotice('pdfFailed'); retake(); return; }
+    F.reading = false;
+    F.readingKey = null;
+    F.source = out.canvas;
+    F.previewSrc = out.canvas.toDataURL('image/jpeg', 0.8);
+    F.isSample = false;
+    F.sampleLang = 'en';
+    if (out.pages > 1) A.showNotice('pdfFirstPageOnly');
+    $('form-preview').textContent = '';
+    askToSend();
+  }
+
   async function loadFile(file) {
     if (!file) return;
-    if (file.type === 'application/pdf') { A.showNotice('pdfNotSupported'); return; }
+    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '')) { loadPdf(file); return; }
     deletePhoto();
     F.photoUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -111,6 +216,7 @@
     F.source = img;
     F.previewSrc = F.photoUrl;
     F.isSample = false;
+    F.sampleLang = 'en';
     F.form = null;
     A.show('form-check');
     const q = checkPhotoQuality(img);
@@ -144,9 +250,10 @@
     A.render();
   }
 
-  async function useSample() {
+  async function useSample(formLang = 'en') {
     deletePhoto();
-    const c = drawSampleForm();
+    F.sampleLang = ['en', 'hi', 'te'].includes(formLang) ? formLang : 'en';
+    const c = drawSampleForm(F.sampleLang);
     F.source = c;
     F.previewSrc = c.toDataURL('image/jpeg', 0.7);
     F.isSample = true;
@@ -157,8 +264,9 @@
 
   // The sample form, with its labels in the speaker's language.
   async function sampleForm(lang) {
-    const form = mockReadForm();
-    form.form_language = 'en';
+    const formLang = F.sampleLang || 'en';
+    const form = mockReadForm(formLang);
+    form.form_language = formLang;
     for (const f of form.fields) {
       if (f.type === 'text' && /name/.test(f.id)) f.type = 'name';
       if (f.type === 'text' && /address/.test(f.id)) f.type = 'address';
@@ -238,8 +346,9 @@
       }
     }
     $('check-reading').hidden = !F.reading;
+    $('check-reading-text').textContent = t(F.readingKey || 'readingForm');
     const form = F.form;
-    $('check-detected').hidden = !form;
+    $('check-detected').hidden = !form || Boolean(F.checkAsk) || F.reading;
     if (!form) return;
     $('detected-title').textContent = local(form.title_local, F.lang) || form.title;
     $('detected-title').lang = A.scriptLang(F.lang);
@@ -263,17 +372,60 @@
 
   // ---------- 4. One question at a time ----------
 
+  function savedFits() {
+    const D = window.Details;
+    if (!D || !D.hasAny() || !F.form) return false;
+    const saved = D.items();
+    return F.order.some((f) => { const k = D.matchKind(f); return k && saved[k]; });
+  }
+
+  function beforeFilling() {
+    if (!savedFits()) { F.forMe = null; startFilling(); return; }
+    setAsk('forWhom', [
+      { key: 'forOther', onClick: () => { F.forMe = false; F.prefill = {}; startFilling(); } },
+      { key: 'forMe', primary: true, onClick: useSaved },
+    ]);
+  }
+
+  async function useSaved() {
+    const run = ++F.run;
+    F.forMe = true;
+    F.checkAsk = null;
+    F.reading = true;
+    F.readingKey = 'fillingSaved';
+    A.render();
+    const pre = {};
+    await Promise.all(F.order.map(async (f) => {
+      const v = await window.Details.valueFor(f, F.lang).catch(() => null);
+      if (v && v.value) pre[f.id] = v;
+    }));
+    if (run !== F.run) return;
+    F.reading = false;
+    F.readingKey = null;
+    F.prefill = pre;
+    startFilling();
+  }
+
   function startFilling() {
+    F.checkAsk = null;
+    F.declined = new Set();
+    F.saveOffer = null;
+    F.saveDone = false;
     F.i = 0;
     F.answers = {};
     F.said = {};
     F.skipped = new Set();
+    F.reviewing = false;
+    saveDraft();
     A.show('form-fill');
     askCurrent();
   }
 
+  const CONVERT_LIMIT_MS = Number(new URLSearchParams(location.search).get('convertms')) || 25000;
+
   function askCurrent(feedback = '', vars = {}) {
     F.run++;
+    F.converting = false;
     F.stage = 'ask';
     F.pending = null;
     F.feedback = feedback;
@@ -283,35 +435,183 @@
     A.render();
     const f = current();
     if (!f) return;
+    const pre = F.prefill[f.id];
+    F.explain = null;
+    F.unsure = '';
+    F.fromSaved = Boolean(pre && !F.answers[f.id] && !F.declined.has(f.id) && !feedback);
+    if (F.fromSaved) {
+      F.pending = pre;
+      F.stage = 'confirm';
+      A.render();
+      // "Yes" or "no" can be said straight away.
+      speakThen(labelFor(f) + ': ' + (isSensitive(f) ? '' : pre.shown) + '. ' + t('isThisRight'), listen);
+      return;
+    }
     const say = [feedback ? fmt(feedback, vars) : '', labelFor(f)].filter(Boolean).join('. ');
-    if (A.voicePrefs.on) vm.speak([{ say, lang: F.lang }]).then(() => {});
-    // Listen straight away (one try; tap the mic to try again).
-    listen();
+    // Ask, then listen (one try; tap the mic to try again).
+    speakThen(say, listen);
+  }
+
+  // With the voice on, finish speaking before listening; with it off, listen at once.
+  function speakThen(text, after) {
+    const run = F.run;
+    if (!A.voicePrefs.on || !text) { after(); return; }
+    Promise.resolve(vm.speak([{ say: text, lang: F.lang }])).catch(() => {}).then(() => { if (run === F.run) after(); });
   }
 
   async function listen() {
     const f = current();
     if (!f || !st.micAvailable) { A.render(); return; }
+    if (F.converting) return;   // an answer is being written: wait for it
     const run = ++F.run;
     vm.stopSpeaking();
     F.listening = true;
     renderDock();
-    const res = await vm.listen({ lang: F.lang, free: true, private: isSensitive(f) });
+    const res = await vm.listen({ lang: F.lang === 'en' && !isSensitive(f) ? 'auto' : F.lang, free: true, private: isSensitive(f) });
     if (run !== F.run) return;
     F.listening = false;
-    if (res.status === 'ok' && res.text.trim()) { onAnswer(res.text.trim()); return; }
+    if (res.status === 'ok' && res.text.trim()) { heard(res.text.trim(), res); return; }
     if (res.status === 'blocked' || res.status === 'unavailable') { st.micAvailable = false; F.typing = true; }
     else if (res.status === 'error' && res.reason === 'sayAgain') F.feedback = 'sayAgain';
     else if (res.status === 'nothing' || res.status === 'error' || res.status === 'ok') F.feedback = 'notUnderstood';
     A.render();
   }
 
-  async function onAnswer(text) {
+  // What was said: a command, a yes / no, or an answer.
+  function heard(text, res = {}) {
+    const f = current();
+    if (!f) return;
+    const cmd = SpeechWords.command(text);
+    if (cmd) { runCommand(cmd); return; }
+    if (F.stage === 'confirm') {
+      const yn = SpeechWords.yesNo(text);
+      if (yn === 'yes') { accept(); return; }
+      if (yn === 'no') { changeIt(); return; }
+      // "Two": the second way of writing a word, from the numbered list.
+      const n = F.pending && F.pending.choices ? Number(parseSpokenNumber(text).digits || 0) : 0;
+      if (n >= 1 && n <= wordOptions(F.pending).length) {
+        chooseWord(n);
+        speakThen(F.pending.shown + '. ' + t('isThisRight'), listen);
+        return;
+      }
+    }
+    if (F.stage === 'unsure') {
+      const yn = SpeechWords.yesNo(text);
+      if (yn === 'yes') { onAnswer(F.unsure); return; }
+      if (yn === 'no') { changeIt(); return; }
+      F.stage = 'ask';
+    }
+    // Unclear speech: check before using it (never for private numbers, which are not shown).
+    if (res.confidence != null && res.confidence < 0.6 && !isSensitive(f)) {
+      F.run++;
+      F.stage = 'unsure';
+      F.unsure = text;
+      F.feedback = '';
+      A.render();
+      speakThen(fmt('didYouSay', { v: text }), listen);
+      return;
+    }
+    onAnswer(text);
+  }
+
+  function runCommand(cmd) {
+    F.run++;
+    vm.stopListening();
+    F.listening = false;
+    if (cmd === 'repeat') askCurrent();
+    else if (cmd === 'back') back();
+    else if (cmd === 'skip') skip();
+    else if (cmd === 'change') changeIt();
+    else if (cmd === 'help') showHelp();
+  }
+
+  // "No" / "change it": ask this box again; after two, offer spelling for names and text.
+  function changeIt() {
+    const f = current();
+    if (!f) return;
+    if (F.fromSaved) F.declined.add(f.id);
+    F.noCount[f.id] = (F.noCount[f.id] || 0) + 1;
+    askCurrent();
+  }
+
+  const canSpell = (f) => f && ['name', 'address', 'text'].includes(f.type) && (F.noCount[f.id] || 0) >= 2;
+
+  // ---------- Help: what is this box? ----------
+
+  async function showHelp() {
     const f = current();
     if (!f) return;
     const run = ++F.run;
     vm.stopListening();
+    F.listening = false;
+    F.explain = { loading: true };
+    A.render();
+    let text = '';
+    try {
+      if (!sarvamReady()) throw new Error('no sarvam');
+      text = await sarvamExplain(f.label, (F.form && F.form.title) || '', F.lang);
+    } catch (e) {
+      text = '';
+    }
+    if (run !== F.run) return;
+    F.explain = text ? { text } : { error: true };
+    A.render();
+    speakThen(text || t('helpUnavailable'), listen);
+  }
+
+  // ---------- Spelling, one letter or digit at a time ----------
+
+  function startSpell() {
+    F.run++;
+    vm.stopListening();
+    F.stage = 'spell';
+    F.spellText = '';
+    F.feedback = '';
+    A.render();
+    speakThen(t('spellIntro'), listenSpell);
+  }
+
+  async function listenSpell() {
+    if (F.stage !== 'spell' || !st.micAvailable) return;
+    const run = ++F.run;
+    F.listening = true;
+    renderDock();
+    const res = await vm.listen({ lang: 'en', free: true });
+    if (run !== F.run) return;
+    F.listening = false;
+    if (res.status !== 'ok' || !res.text.trim()) { F.feedback = 'spellNotUnderstood'; A.render(); return; }
+    const text = res.text.trim();
+    const cmd = SpeechWords.command(text, ['done', 'undo', 'back']);
+    if (cmd === 'done') { finishSpell(); return; }
+    if (cmd === 'back') { F.stage = 'ask'; askCurrent(); return; }
+    if (cmd === 'undo') { F.spellText = F.spellText.slice(0, -1); F.feedback = ''; }
+    else {
+      const letters = SpeechWords.spelled(text);
+      if (letters) { F.spellText += letters; F.feedback = ''; } else F.feedback = 'spellNotUnderstood';
+      if (letters && A.voicePrefs.on) { await Promise.resolve(vm.speak([{ say: letters.split('').join(' '), lang: 'en' }])).catch(() => {}); if (run !== F.run) return; }
+    }
+    A.render();
+    listenSpell();
+  }
+
+  function finishSpell() {
+    const text = F.spellText.trim();
+    if (!text) return;
+    F.run++;
+    vm.stopListening();
+    F.stage = 'ask';
+    onAnswer(text);
+  }
+
+  async function onAnswer(text) {
+    const f = current();
+    if (!f) return;
+    F.unsure = '';
+    F.explain = null;
+    const run = ++F.run;
+    vm.stopListening();
     F.typing = false;
+    F.fromSaved = false;   // a new answer replaces the saved one
     F.said[f.id] = isSensitive(f) ? maskValue(parseLettersAndDigits(text) || text, f.type) : text;
     // Choices: pick the option straight away.
     if (f.type === 'choice') {
@@ -327,29 +627,133 @@
     F.feedback = '';
     A.render();
     let result;
-    try { result = await convert(f, text); } catch (e) { result = { error: e && e.code === 'proxy_down' ? 'helperStopped' : 'convertFailed' }; }
-    if (run !== F.run) return;
+    let timer = null;
+    const tooSlow = new Promise((resolve) => { timer = setTimeout(() => resolve({ error: 'convertSlow' }), CONVERT_LIMIT_MS); });
+    try {
+      result = await Promise.race([convert(f, text), tooSlow]);
+    } catch (e) {
+      result = { error: e && e.code === 'proxy_down' ? 'helperStopped' : 'convertFailed' };
+    } finally {
+      clearTimeout(timer);
+    }
+    // Always clear "writing…", even when something else has moved on meanwhile.
     F.converting = false;
-    if (result.error) { askCurrent(result.error, result.vars || {}); if (result.error === 'convertFailed' || result.error === 'helperStopped') { F.typing = true; A.render(); } return; }
+    if (run !== F.run) { A.render(); return; }
+    if (result.error) { askCurrent(result.error, result.vars || {}); if (['convertFailed', 'convertSlow', 'helperStopped'].includes(result.error)) { F.typing = true; A.render(); } return; }
     F.pending = result;
     F.stage = 'confirm';
+    if (canOfferWords(f, result)) {
+      const what = f.type === 'name' ? "a person's name" : f.type === 'address' ? 'an address' : 'the answer to "' + (f.label || f.id) + '"';
+      sarvamWordChoices(text, result.value, spokenLang(text, F.lang), what).then((list) => offerWords(result, list)).catch(() => {});
+    }
+    A.render();
+    // "Is this right?" can be answered by saying yes or no.
+    speakThen((isSensitive(f) ? '' : result.shown + '. ') + t('isThisRight'), listen);
+  }
+
+  // Written answers on an English form: words that could be written another way (Seeta → Sita,
+  // Seetha; Salai → Road) are offered as numbered choices, to tap or to choose by number.
+  const canOfferWords = (f, result) => ['name', 'address', 'text'].includes(f.type) && !isSensitive(f) &&
+    ((F.form && F.form.form_language) || 'en') === 'en' && sarvamReady() &&
+    /^[\x00-\x7F]+$/.test(result.value || '') && /[a-z]/i.test(result.value || '');
+
+  const sameCase = (w, like) => (like === like.toUpperCase() && like.length > 1 ? w.toUpperCase()
+    : /^[A-Z]/.test(like) ? w.charAt(0).toUpperCase() + w.slice(1) : w);
+
+  function offerWords(result, list) {
+    if (F.pending !== result || F.stage !== 'confirm') return;
+    const tokens = String(result.value).split(/([\s,.;:/()-]+)/);   // words at even places
+    const used = new Set();
+    const choices = [];
+    for (const item of list || []) {
+      const w = String((item && item.word) || '').trim().toLowerCase();
+      const at = tokens.findIndex((tk, j) => j % 2 === 0 && !used.has(j) && tk && tk.toLowerCase() === w);
+      if (at < 0) continue;
+      const seen = new Set([w]);
+      const others = ((item && item.options) || []).map((o) => String(o).trim())
+        .filter((o) => /^[A-Za-z][A-Za-z.'’-]*$/.test(o) && !seen.has(o.toLowerCase()) && seen.add(o.toLowerCase()))
+        .slice(0, 2).map((o) => sameCase(o, tokens[at]));
+      if (!others.length) continue;
+      used.add(at);
+      choices.push({ at, options: [tokens[at], ...others], pick: 0 });
+    }
+    if (!choices.length) return;
+    choices.sort((x, y) => x.at - y.at);
+    result.tokens = tokens;
+    result.choices = choices.slice(0, 4);
+    A.render();
+  }
+
+  // Every way of writing every word, numbered 1, 2, 3… in the order shown.
+  const wordOptions = (p) => (p && p.choices ? p.choices.flatMap((c) => c.options.map((o, k) => ({ c, k, o }))) : []);
+
+  function chooseWord(n) {
+    const p = F.pending;
+    const pick = wordOptions(p)[n - 1];
+    if (!pick) return;
+    pick.c.pick = pick.k;
+    const tokens = p.tokens.slice();
+    for (const c of p.choices) tokens[c.at] = c.options[c.pick];
+    p.value = tokens.join('');
+    p.shown = p.value;
+    A.render();
+  }
+
+  // "Change it yourself": a written answer (name, address, text) can be corrected by typing,
+  // and goes on the form exactly as typed.
+  const canEditOwn = (f) => f && ['name', 'address', 'text'].includes(f.type) && !isSensitive(f);
+
+  function openOwnEdit() {
+    if (!F.pending || !canEditOwn(current())) return;
+    F.run++;                 // stop listening and speaking while typing
+    vm.stopListening();
+    vm.stopSpeaking();
+    F.listening = false;
+    F.pending.editing = true;
+    A.render();
+    const input = $('fill-edit-input');
+    input.value = F.pending.value;
+    input.focus();
+  }
+
+  function useOwnEdit() {
+    const p = F.pending;
+    const v = $('fill-edit-input').value.replace(/\s+/g, ' ').trim();
+    if (!p) return;
+    p.editing = false;
+    if (v && v !== p.value) {
+      p.value = v;
+      p.shown = v;
+      delete p.choices;   // the numbered choices were for the old words
+      delete p.tokens;
+    }
     A.render();
   }
 
   function accept() {
     const f = current();
     if (!f || !F.pending) return;
+    F.saveOffer = null;   // worked out again from the new answers
     $('overlay-wrap').textContent = '';
     if (F.pdfUrl) { URL.revokeObjectURL(F.pdfUrl); F.pdfUrl = null; }
     F.answers[f.id] = F.pending;
     F.skipped.delete(f.id);
-    next();
+    next();   // saves the draft
   }
 
   function next() {
     F.pending = null;
     F.i++;
-    if (F.i >= F.order.length) { finish(); return; }
+    saveDraft();
+    // Changing one answer from the final review goes straight back to it.
+    if (F.reviewing || F.i >= F.order.length) { F.reviewing = false; finish(); return; }
+    askCurrent();
+  }
+
+  function reviewChange(index) {
+    F.reviewing = true;
+    F.i = index;
+    A.show('form-fill');
     askCurrent();
   }
 
@@ -369,21 +773,33 @@
 
   const optionLabels = (f) => (f.options_local ? local(f.options_local, F.lang) : f.options) || f.options;
 
+  // Other words people (or a translation) use for the usual gender options.
+  const OPTION_SYNONYMS = {
+    female: ['woman', 'women', 'lady', 'girl', 'f', 'stri', 'mahila', 'aurat'],
+    male: ['man', 'men', 'gent', 'gentleman', 'boy', 'm', 'purush', 'purushudu'],
+    other: ['others', 'third gender', 'transgender'],
+  };
+
   async function matchChoice(f, text) {
     const said = normalise(text);
     const labels = optionLabels(f);
     const tryMatch = (s) => {
+      const said = ' ' + s.split(/[\s.,!?;:]+/).filter(Boolean).join(' ') + ' ';
       for (let k = 0; k < f.options.length; k++) {
-        const words = [f.options[k], labels[k], ...((f.option_words && f.option_words[k]) || [])].filter(Boolean).map(normalise);
-        if (words.some((w) => w && (s === w || s.split(/[\s.,]+/).includes(w) || (w.length > 2 && s.includes(w))))) return k;
+        const words = [f.options[k], labels[k], ...((f.option_words && f.option_words[k]) || []),
+          ...(OPTION_SYNONYMS[normalise(f.options[k])] || [])].filter(Boolean).map(normalise);
+        // English words must match whole ("female" holds "male"); Indian scripts may carry endings.
+        const hit = (w) => s === w || (/^[\x00-\x7F]+$/.test(w) ? said.includes(' ' + w + ' ') : w.length > 2 && s.includes(w));
+        if (words.some((w) => w && hit(w))) return k;
       }
       return -1;
     };
     let k = tryMatch(said);
     if (k >= 0) return k;
     // Single-letter options like "M / F / O": match the English words.
-    if (sarvamReady() && F.lang !== 'en') {
-      const en = normalise(await sarvamTranslate(text, F.lang, 'en', 'formal').catch(() => ''));
+    const from = spokenLang(text, F.lang);
+    if (sarvamReady() && from !== 'en') {
+      const en = normalise(await sarvamTranslate(text, from, 'en', 'formal').catch(() => ''));
       k = tryMatch(en);
       if (k >= 0) return k;
       const letters = { m: /\b(male|man)\b/, f: /\b(female|woman|lady)\b/, o: /\bother\b/ };
@@ -397,9 +813,49 @@
 
   const normalise = (s) => String(s || '').normalize('NFC').toLowerCase().replace(/़/g, '').trim();
 
+  // The language of what was said, from its letters, so an answer in any language works,
+  // whatever language was chosen at the start. Devanagari is Hindi unless Marathi was chosen.
+  const SCRIPTS = [
+    [/[\u0900-\u097F]/, 'hi'], [/[\u0C00-\u0C7F]/, 'te'], [/[\u0B80-\u0BFF]/, 'ta'], [/[\u0C80-\u0CFF]/, 'kn'],
+    [/[\u0D00-\u0D7F]/, 'ml'], [/[\u0980-\u09FF]/, 'bn'], [/[\u0A80-\u0AFF]/, 'gu'], [/[\u0A00-\u0A7F]/, 'pa'], [/[\u0B00-\u0B7F]/, 'od'],
+  ];
+  function spokenLang(text, fallback) {
+    for (const [re, code] of SCRIPTS) {
+      if (re.test(text)) return code === 'hi' && fallback === 'mr' ? 'mr' : code;
+    }
+    return isLatin(text) ? 'en' : fallback;
+  }
+
+  // Translate to the form's language; if the first way fails, let Sarvam find the language.
+  async function toFormLanguage(text, from, formLang, kind) {
+    const tries = kind === 'name' || kind === 'address'
+      ? [() => sarvamTransliterate(text, from, formLang), () => sarvamTranslate(text, 'auto', formLang, 'formal')]
+      : [() => sarvamTranslate(text, from, formLang, 'formal'), () => sarvamTranslate(text, 'auto', formLang, 'formal')];
+    for (const attempt of tries) {
+      try {
+        const v = String((await attempt()) || '').trim();
+        if (v) return v;
+      } catch (e) {
+        if (e && e.code === 'proxy_down') throw e;
+      }
+    }
+    return '';
+  }
+
+  // Digits said in words in any language: try here first, then in English.
+  async function spokenDigits(text, from, allowSarvam) {
+    let d = parseSpokenNumber(text).digits;
+    if (!d && allowSarvam && from !== 'en' && sarvamReady()) {
+      const en = await sarvamTranslate(text, from, 'en', 'formal').catch(() => '');
+      d = parseSpokenNumber(en).digits;
+    }
+    return d;
+  }
+
   // Turn what was said into what goes on the form. Returns { value, shown } or { error, vars }.
-  async function convert(f, text) {
-    const formLang = (F.form && F.form.form_language) || 'en';
+  async function convert(f, text, opts = {}) {
+    const formLang = opts.formLang || (F.form && F.form.form_language) || 'en';
+    const speak = spokenLang(text, opts.lang || F.lang);
     const digits = () => parseSpokenNumber(text).digits;
     switch (f.type) {
       case 'aadhaar': {
@@ -421,40 +877,37 @@
         return { value: d, shown: maskValue(d, 'account') };
       }
       case 'phone': {
-        const d = digits();
+        const d = await spokenDigits(text, speak, true);
         if (!d) return { error: 'noDigits' };
         if (d.length !== 10) return { error: 'lengthWrong', vars: { n: d.length, m: 10 } };
         if (!validateMobile(d)) return { error: 'mobileInvalid' };
         return { value: d, shown: groupDigits(d) };
       }
       case 'number': {
-        const d = digits();
+        const d = await spokenDigits(text, speak, true);
         return d ? { value: d, shown: d } : { error: 'noDigits' };
       }
       case 'date': {
         let date = parseSpokenDate(text) || englishWordsToDate(text);
-        if (!date && sarvamReady() && F.lang !== 'en') {
-          const en = await sarvamTranslate(text, F.lang, 'en', 'formal').catch(() => '');
+        if (!date && sarvamReady() && speak !== 'en') {
+          const en = await sarvamTranslate(text, speak, 'en', 'formal').catch(() => '');
           date = parseSpokenDate(en) || englishWordsToDate(en);
         }
         return date ? { value: date, shown: date } : { error: 'dateInvalid' };
       }
       case 'checkbox': {
-        const en = F.lang === 'en' || !sarvamReady() ? text : await sarvamTranslate(text, F.lang, 'en', 'formal').catch(() => text);
+        const en = speak === 'en' || !sarvamReady() ? text : await sarvamTranslate(text, speak, 'en', 'formal').catch(() => text);
         const yes = /\b(yes|yeah|correct|true|right)\b|हाँ|हां|అవును/i.test(en);
         return { value: yes ? '✓' : '', shown: yes ? '✓' : '✗' };
       }
       default: {
         // Already in the form's script (e.g. typed in English letters for an English form).
-        if (formLang === F.lang || (formLang === 'en' && isLatin(text))) {
+        if (formLang === speak || (formLang === 'en' && isLatin(text))) {
           const v = formLang === 'en' ? (f.type === 'name' ? titleCase(text) : text) : text;
           return { value: v, shown: v };
         }
         if (!sarvamReady()) return { error: 'convertFailed' };
-        const from = isLatin(text) ? 'en' : F.lang;
-        let v;
-        if (f.type === 'name' || f.type === 'address') v = await sarvamTransliterate(text, from, formLang);
-        else v = await sarvamTranslate(text, from, formLang, 'formal');
+        let v = await toFormLanguage(text, speak, formLang, f.type);
         if (!v) return { error: 'convertFailed' };
         if (formLang === 'en' && f.type === 'name') v = titleCase(v);
         return { value: v, shown: v };
@@ -510,6 +963,17 @@
     const n = F.i + 1;
     const m = F.order.length;
     $('fill-progress-label').textContent = fmt('questionOf', { n, m });
+    const req = $('fill-req');
+    req.hidden = !f || isBlankType(f);
+    if (f) {
+      req.textContent = f.required ? '★ ' + t('required') : t('optional');
+      req.classList.toggle('required', Boolean(f.required));
+    }
+    const seen = F.i + '|' + F.stage;
+    if (F.lastSeen !== seen) {
+      F.lastSeen = seen;
+      for (const el of [$('fill-question'), $('fill-answer')]) { el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter'); }
+    }
     $('fill-progress').style.width = Math.round((n / m) * 100) + '%';
     $('fill-printed').textContent = f.label;
     const q = $('fill-question');
@@ -528,6 +992,53 @@
     $('fill-said-text').textContent = said || '';
     $('fill-said-text').lang = A.scriptLang(F.lang);
     $('fill-answer').hidden = F.stage !== 'confirm';
+    // Help
+    $('fill-help-btn').hidden = F.stage === 'spell';
+    const ex = $('fill-explain');
+    ex.hidden = !F.explain;
+    ex.textContent = !F.explain ? '' : F.explain.loading ? t('helpLoading') : F.explain.error ? t('helpUnavailable') : F.explain.text;
+    ex.lang = A.scriptLang(F.lang);
+    // Did you say …?
+    $('fill-unsure').hidden = F.stage !== 'unsure';
+    $('fill-unsure-text').textContent = F.unsure ? fmt('didYouSay', { v: F.unsure }) : '';
+    $('fill-unsure-text').lang = A.scriptLang(F.lang);
+    // Spelling
+    $('fill-spell-btn').hidden = !(F.stage === 'ask' && canSpell(f));
+    $('fill-spell').hidden = F.stage !== 'spell';
+    $('fill-spell-text').textContent = F.spellText || '—';
+    $('fill-from-saved').hidden = !(F.stage === 'confirm' && F.fromSaved);
+    const editing = F.stage === 'confirm' && F.pending && F.pending.editing;
+    $('fill-edit-btn').hidden = !(F.stage === 'confirm' && F.pending && canEditOwn(f) && !editing);
+    $('fill-edit').hidden = !editing;
+    $('fill-edit-input').lang = A.scriptLang((F.form && F.form.form_language) || 'en');
+    $('answer-yes-no').hidden = Boolean(editing);
+    const wordChoices = F.stage === 'confirm' && F.pending && !editing && F.pending.choices;
+    $('fill-spellings').hidden = !wordChoices;
+    if (wordChoices) {
+      const box = $('fill-spellings-list');
+      box.textContent = '';
+      let n = 0;
+      for (const c of wordChoices) {
+        const row = document.createElement('div');
+        row.className = 'word-row';
+        c.options.forEach((o, k) => {
+          const num = ++n;
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'spelling-btn';
+          b.lang = 'en';
+          b.classList.toggle('selected', k === c.pick);
+          b.setAttribute('aria-pressed', String(k === c.pick));
+          const badge = document.createElement('span');
+          badge.className = 'spelling-n';
+          badge.textContent = String(num);
+          b.append(badge, document.createTextNode(o));
+          b.addEventListener('click', () => chooseWord(num));
+          row.append(b);
+        });
+        box.append(row);
+      }
+    }
     if (F.pending) {
       const v = $('fill-answer-value');
       v.textContent = F.pending.shown;
@@ -570,12 +1081,17 @@
     if (st.screen !== 'form-fill') return;
     const mic = $('form-mic');
     const listening = F.listening && vm.listening;
-    const st8 = !st.micAvailable ? 'idle' : F.converting || (F.listening && st.sttBusy) ? 'processing' : listening ? 'listening' : F.feedback ? 'error' : 'idle';
+    const st8 = !st.micAvailable ? 'idle' : listening ? 'listening' : F.converting || (F.listening && st.sttBusy) ? 'processing' : F.feedback ? 'error' : 'idle';
     mic.dataset.state = st8;
     mic.disabled = !st.micAvailable;
     mic.setAttribute('aria-pressed', String(listening));
     const status = $('form-mic-status');
-    status.textContent = st8 === 'listening' ? t('tapToFinish') : st8 === 'processing' ? t(F.converting ? 'writingOnForm' : 'understanding') : t('sayAnswer');
+    // Never a doubt whether the microphone is listening.
+    status.textContent = st8 === 'listening' ? t('listeningNow')
+      : st8 === 'processing' ? t(F.converting ? 'writingOnForm' : 'processingAnswer')
+      : F.stage === 'confirm' ? t('answerUnderstood')
+      : st8 === 'error' ? t('couldNotUnderstand')
+      : t('readyToListen');
     mic.setAttribute('aria-label', status.textContent);
     $('fill-back').querySelector('[data-t="backBox"]').textContent = t('backBox');
   }
@@ -590,11 +1106,71 @@
 
   function finish() {
     F.run++;
+    F.converting = false;
     vm.stopListening();
+    $('overlay-wrap').textContent = '';   // drawn again with the latest answers
+    if (F.pdfUrl) { URL.revokeObjectURL(F.pdfUrl); F.pdfUrl = null; }
+    F.i = F.order.length;
+    saveDraft();
     A.show('form-done');
   }
 
+  function renderReview() {
+    const list = $('review-list');
+    list.textContent = '';
+    let missing = 0;
+    F.order.forEach((f, index) => {
+      const a = F.answers[f.id];
+      const li = document.createElement('li');
+      if (f.required && !a) { li.classList.add('missing'); missing++; }
+      const words = document.createElement('span');
+      words.className = 'review-words';
+      const label = document.createElement('span');
+      label.className = 'review-label';
+      label.textContent = labelFor(f) + (f.required ? ' ★' : '');
+      label.lang = A.scriptLang(F.lang);
+      const value = document.createElement('span');
+      value.className = 'review-value' + (a ? '' : ' blank');
+      value.textContent = !a ? t('reviewBlank') : isSensitive(f) ? maskValue(a.value, f.type) : a.shown || a.value;
+      words.append(label, value);
+      const change = document.createElement('button');
+      change.type = 'button';
+      change.className = 'review-change';
+      change.textContent = t('reviewChange');
+      change.setAttribute('aria-label', t('reviewChange') + ': ' + labelFor(f));
+      change.addEventListener('click', () => reviewChange(index));
+      li.append(words, change);
+      list.append(li);
+    });
+    const warn = $('review-missing');
+    warn.hidden = !missing;
+    warn.textContent = missing ? fmt('reviewMissing', { n: missing }) : '';
+  }
+
+  function renderSaveOffer() {
+    const D = window.Details;
+    if (F.saveOffer === null) F.saveOffer = F.forMe === false || !D ? [] : D.fromForm(F.form, F.answers, F.said, F.lang, F.prefill);
+    $('save-offer').hidden = F.saveDone || !F.saveOffer.length;
+    $('save-done').hidden = !F.saveDone;
+    const list = $('save-offer-list');
+    list.textContent = '';
+    for (const { kind, item } of F.saveOffer) {
+      const info = D.KINDS.find((k) => k.kind === kind);
+      const li = document.createElement('li');
+      const l = document.createElement('span');
+      l.className = 'save-label';
+      l.textContent = t(info.label);
+      const v = document.createElement('span');
+      v.className = 'save-value';
+      v.textContent = item.said || item.shown || item.value;
+      li.append(l, v);
+      list.append(li);
+    }
+  }
+
   function renderDone() {
+    renderSaveOffer();
+    renderReview();
     const wrap = $('overlay-wrap');
     if (!F.form || !F.source || wrap.childNodes.length) return;
     const c = document.createElement('canvas');
@@ -627,12 +1203,31 @@
   function ensurePdf() {
     if (F.pdfUrl) return F.pdfUrl;
     const blob = canvasToPdfBlob(pdfCanvas());
+    F.pdfBlob = blob;
     F.pdfSize = blob.size;
     F.pdfUrl = URL.createObjectURL(blob);
     return F.pdfUrl;
   }
 
+  // Share (WhatsApp and others on phones), or download where sharing files is not possible.
+  async function sharePdf() {
+    if (F.sharing) return;
+    F.sharing = true;
+    setTimeout(() => { F.sharing = false; }, 1500);
+    ensurePdf();
+    const file = new File([F.pdfBlob], 'vaaniform-filled-form.pdf', { type: 'application/pdf' });
+    F.shared = 'download';
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      F.shared = 'share';
+      try { await navigator.share({ files: [file], title: 'VaaniForm' }); } catch (e) { /* closed */ }
+      return;
+    }
+    downloadPdf();
+  }
+
   function downloadPdf() {
+    if (Date.now() - (F.lastDownload || 0) < 1500) return;   // one tap, one file
+    F.lastDownload = Date.now();
     const a = document.createElement('a');
     a.href = ensurePdf();
     a.download = 'vaaniform-filled-form.pdf';
@@ -642,6 +1237,8 @@
   }
 
   function printForm() {
+    if (Date.now() - (F.lastPrint || 0) < 1500) return;
+    F.lastPrint = Date.now();
     const url = pdfCanvas().toDataURL('image/jpeg', 0.92);
     const frame = document.createElement('iframe');
     frame.style.cssText = 'position:fixed;width:0;height:0;border:0;';
@@ -653,6 +1250,66 @@
     document.body.append(frame);
   }
 
+  // A form in progress is kept on this phone until it is finished or deleted. Aadhaar, PAN and
+  // bank account answers are never kept: after a refresh those boxes are asked again.
+  function saveDraft() {
+    if (!F.form || !F.source || !F.order.length) return;
+    try {
+      if (!F.draftImage) F.draftImage = F.isSample ? '' : 'data:image/jpeg;base64,' + photoToJpegBase64(F.source, 1600, 0.8);
+      const keep = (obj) => Object.fromEntries(Object.entries(obj).filter(([id]) => {
+        const f = F.form.fields.find((x) => x.id === id);
+        return f && !isSensitive(f);
+      }));
+      const draft = {
+        v: 1, savedAt: Date.now(), lang: F.lang, form: F.form, i: Math.min(F.i, F.order.length),
+        answers: keep(F.answers), said: keep(F.said), skipped: [...F.skipped], forMe: F.forMe,
+        sample: F.isSample ? F.sampleLang || 'en' : '', image: F.draftImage,
+      };
+      storeSet('formDraft', draft);
+    } catch (e) { console.warn('draft not saved', e); }
+  }
+  function clearDraft() { try { localStorage.removeItem(STORE.prefix + 'formDraft'); } catch (e) { /* blocked */ } }
+  function draftInfo() {
+    const d = storeGet('formDraft', null);
+    if (!d || d.v !== 1 || !d.form || Date.now() - d.savedAt > 7 * 24 * 3600 * 1000) return null;
+    const order = d.form.fields.filter((f) => !isBlankType(f));
+    const title = local(d.form.title_local, d.lang) || d.form.title || '';
+    return { draft: d, title, n: Math.min(d.i + 1, order.length), m: order.length };
+  }
+  async function resume() {
+    const info = draftInfo();
+    if (!info) return false;
+    const d = info.draft;
+    F = fresh();
+    F.lang = d.lang;
+    F.voiceBefore = A.voicePrefs.on;
+    A.voicePrefs.on = formVoiceOn();
+    if (d.sample) {
+      F.isSample = true;
+      F.sampleLang = d.sample;
+      F.source = drawSampleForm(d.sample);
+      F.previewSrc = F.source.toDataURL('image/jpeg', 0.7);
+    } else {
+      const img = new Image();
+      await new Promise((ok, fail) => { img.onload = ok; img.onerror = fail; img.src = d.image; }).catch(() => null);
+      if (!img.naturalWidth) { clearDraft(); return false; }
+      F.source = img;
+      F.previewSrc = d.image;
+      F.draftImage = d.image;
+    }
+    F.form = d.form;
+    F.order = d.form.fields.filter((f) => !isBlankType(f));
+    F.answers = d.answers || {};
+    F.said = d.said || {};
+    F.skipped = new Set(d.skipped || []);
+    F.forMe = d.forMe;
+    F.i = Math.min(d.i, F.order.length);
+    if (F.i >= F.order.length) { finish(); return true; }
+    A.show('form-fill');
+    askCurrent();
+    return true;
+  }
+
   function finishAndDelete() {
     leave();
     A.goHome();
@@ -660,9 +1317,12 @@
 
   // Leaving the form (Home, or finished): stop listening and delete the photo.
   function leave() {
+    clearDraft();
     F.run++;
     vm.stopListening();
+    vm.stopSpeaking();
     deletePhoto();
+    if (F.voiceBefore !== undefined) A.voicePrefs.on = F.voiceBefore;   // the translator's own setting
     F = fresh();
   }
 
@@ -671,6 +1331,10 @@
     const screen = st.screen;
     if (screen === 'form-lang') { A.goHome(); return; }
     if (screen === 'form-upload') { A.show('form-lang'); return; }
+    // "For you or someone else?": back to the list of boxes.
+    if (screen === 'form-check' && F.form && (F.checkAsk && F.checkAsk.message === 'forWhom' || F.readingKey === 'fillingSaved')) {
+      F.run++; F.reading = false; F.readingKey = null; F.checkAsk = null; A.render(); return;
+    }
     if (screen === 'form-check') { F.run++; F.reading = false; retake(); return; }
     if (screen === 'form-done') {
       // Back to the last question; the filled form is drawn again afterwards.
@@ -685,6 +1349,7 @@
   // ---------- Rendering and wiring ----------
 
   function render() {
+    if (st.screen !== 'form-lang') renderWords();
     if (st.screen === 'form-lang') renderLang();
     if (st.screen === 'form-check') renderCheck();
     if (st.screen === 'form-fill') renderFill();
@@ -692,17 +1357,27 @@
   }
 
   $('btn-form-lang').addEventListener('click', () => {
-    useSpeakerUi();
+    prepareWords(F.lang);
     A.show('form-upload');
     A.checkSarvam();
   });
   $('file-camera').addEventListener('change', (e) => loadFile(e.target.files[0]));
   $('file-upload').addEventListener('change', (e) => loadFile(e.target.files[0]));
-  $('btn-sample').addEventListener('click', useSample);
-  $('btn-start-fill').addEventListener('click', startFilling);
+  document.querySelectorAll('[data-sample]').forEach((b) => b.addEventListener('click', () => useSample(b.dataset.sample)));
+  $('btn-start-fill').addEventListener('click', beforeFilling);
   $('btn-not-this').addEventListener('click', retake);
   $('btn-answer-yes').addEventListener('click', accept);
-  $('btn-answer-no').addEventListener('click', () => askCurrent());
+  $('fill-edit-btn').addEventListener('click', openOwnEdit);
+  $('fill-edit-done').addEventListener('click', useOwnEdit);
+  $('fill-edit-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); useOwnEdit(); } });
+  $('btn-answer-no').addEventListener('click', changeIt);
+  $('btn-unsure-yes').addEventListener('click', () => { if (F.unsure) onAnswer(F.unsure); });
+  $('btn-unsure-no').addEventListener('click', changeIt);
+  $('fill-help-btn').addEventListener('click', showHelp);
+  $('fill-spell-btn').addEventListener('click', startSpell);
+  $('btn-spell-undo').addEventListener('click', () => { F.spellText = F.spellText.slice(0, -1); A.render(); });
+  $('btn-spell-done').addEventListener('click', finishSpell);
+  $('btn-spell-cancel').addEventListener('click', () => { F.stage = 'ask'; askCurrent(); });
   $('fill-back').addEventListener('click', back);
   $('fill-skip').addEventListener('click', () => { F.run++; vm.stopListening(); skip(); });
   $('fill-type-btn').addEventListener('click', () => {
@@ -720,15 +1395,19 @@
     if (v) onAnswer(v);
   });
   $('form-mic').addEventListener('click', () => {
+    if (F.converting) return;   // writing the answer: a tap would lose it
     if (F.listening) { vm.finishListening(); return; }
     F.feedback = '';
-    listen();
+    if (F.stage === 'spell') listenSpell(); else listen();
   });
   $('btn-preview-pdf').addEventListener('click', () => window.open(ensurePdf(), '_blank', 'noopener'));
   $('btn-download-pdf').addEventListener('click', downloadPdf);
+  $('btn-share-pdf').addEventListener('click', sharePdf);
   $('btn-print').addEventListener('click', printForm);
   $('btn-finish-form').addEventListener('click', finishAndDelete);
+  $('btn-save-yes').addEventListener('click', () => { window.Details.saveMany(F.saveOffer || []); F.saveDone = true; renderSaveOffer(); });
+  $('btn-save-no').addEventListener('click', () => { F.saveOffer = []; renderSaveOffer(); });
   window.addEventListener('pagehide', deletePhoto);
 
-  window.FormFill = { start, render, renderDock, leave, goBack, convert: (f, text) => convert(f, text), englishWordsToDate, get state() { return F; } };
+  window.FormFill = { t, start, render, renderDock, leave, goBack, convert: (f, text, opts) => convert(f, text, opts), matchChoice: (f, text) => matchChoice(f, text), chooseWord, draftInfo, resume, clearDraft, reviewChange, spokenLang, englishWordsToDate, get state() { return F; } };
 })();

@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#3730A3">
   <title>VaaniForm</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#3730A3">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Telugu:wght@400;600;700&family=Noto+Sans+Tamil:wght@400;600;700&family=Noto+Sans+Kannada:wght@400;600;700&family=Noto+Sans+Malayalam:wght@400;600;700&family=Noto+Sans+Bengali:wght@400;600;700&family=Noto+Sans+Gujarati:wght@400;600;700&family=Noto+Sans+Gurmukhi:wght@400;600;700&family=Noto+Sans+Oriya:wght@400;600;700&display=swap">
@@ -24,6 +28,7 @@
       <span class="brand-name">VaaniForm</span>
     </button>
     <div class="top-actions">
+      <button id="btn-help" class="pill pill-round" type="button" aria-label="Help"><span class="pill-icon" aria-hidden="true">?</span></button>
       <button id="btn-sound" class="pill" aria-pressed="false"><span class="pill-icon" aria-hidden="true">🔇</span><span class="pill-text">Voice: Off</span></button>
       <button id="btn-settings" class="pill"><span class="pill-icon" aria-hidden="true">⚙</span><span class="pill-text">Settings</span></button>
     </div>
@@ -35,46 +40,84 @@
 
     <!-- 1. Welcome -->
     <section id="s-welcome" class="screen welcome">
-      <svg class="welcome-art" viewBox="0 0 320 220" role="img" aria-labelledby="art-title">
-        <title id="art-title" data-t="welcomeArt">Two people talking in different languages</title>
-        <circle cx="160" cy="120" r="96" fill="#EDE9FE"/>
-        <rect x="24" y="22" width="120" height="62" rx="20" fill="#3730A3"/>
-        <path d="M54 84l-8 18 26-18z" fill="#3730A3"/>
-        <text x="84" y="62" text-anchor="middle" font-size="26" font-weight="700" fill="#fff" font-family="Noto Sans Devanagari, sans-serif">नमस्ते</text>
-        <rect x="176" y="40" width="120" height="62" rx="20" fill="#0F766E"/>
-        <path d="M266 102l8 18-26-18z" fill="#0F766E"/>
-        <text x="236" y="79" text-anchor="middle" font-size="19" font-weight="700" fill="#fff" font-family="Noto Sans Tamil, sans-serif" textLength="100" lengthAdjust="spacingAndGlyphs">வணக்கம்</text>
-        <circle cx="96" cy="148" r="26" fill="#D9A27A"/>
-        <path d="M58 220c2-30 18-44 38-44s36 14 38 44z" fill="#3730A3"/>
-        <path d="M70 140c0-20 12-32 26-32s26 12 26 32c-6-10-14-14-26-14s-20 4-26 14z" fill="#E5E7EB"/>
-        <circle cx="224" cy="150" r="26" fill="#B9825A"/>
-        <path d="M186 220c2-30 18-44 38-44s36 14 38 44z" fill="#0F766E"/>
-        <path d="M198 144c0-22 12-34 26-34s26 12 26 34c-4-8-14-14-26-14s-22 6-26 14z" fill="#1F2937"/>
-      </svg>
-      <h1 class="welcome-title" data-t="welcomeHeading">Speak your language. Be understood.</h1>
-      <p class="welcome-sub" data-t="welcomeSub">Talk with anyone, in 11 Indian languages.</p>
-      <p class="welcome-also"><span lang="hi">अपनी भाषा बोलिए</span> · <span lang="te">మీ భాషలో మాట్లాడండి</span></p>
-      <div class="welcome-actions">
-        <button id="btn-get-started" class="btn btn-primary btn-block" data-t="getStarted">Get Started</button>
-        <p class="fine" data-t="noAccount">No account required</p>
+      <div class="lang-screen-head">
+        <h1 class="lang-screen-title" lang="en">Choose your language</h1>
+        <p class="lang-screen-also"><span lang="hi">अपनी भाषा चुनें</span> · <span lang="te">మీ భాషను ఎంచుకోండి</span> · <span lang="ta">உங்கள் மொழியைத் தேர்ந்தெடுங்கள்</span></p>
       </div>
+      <div id="welcome-langs" class="pick-grid"></div>
+      <p class="fine pick-fine" data-t="noAccount">No account required</p>
     </section>
 
     <!-- Home: translate, or fill a form -->
-    <section id="s-home" class="screen" hidden>
-      <h1 class="screen-title" data-t="homeHeading">What would you like to do?</h1>
-      <article class="action-card">
-        <svg class="action-art" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#EDE9FE"/><rect x="10" y="14" width="26" height="18" rx="6" fill="#3730A3"/><path d="M16 32l-2 7 8-7z" fill="#3730A3"/><rect x="28" y="30" width="26" height="18" rx="6" fill="#0F766E"/><path d="M48 48l2 7-8-7z" fill="#0F766E"/></svg>
-        <h2 data-t="homeTranslateTitle">Translate a conversation</h2>
-        <p data-t="homeTranslateDesc">Talk with someone who speaks another language.</p>
-        <button id="btn-home-translate" class="btn btn-primary btn-block" data-t="homeTranslateBtn">Start talking</button>
-      </article>
-      <article class="action-card">
-        <svg class="action-art" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#EDE9FE"/><path d="M20 12h18l10 10v30H20z" fill="#fff" stroke="#3730A3" stroke-width="2.5" stroke-linejoin="round"/><path d="M38 12v10h10" fill="none" stroke="#3730A3" stroke-width="2.5"/><path d="M25 30h18M25 37h18M25 44h11" stroke="#6366F1" stroke-width="2.5" stroke-linecap="round"/></svg>
-        <h2 data-t="homeFormTitle">Fill a form</h2>
-        <p data-t="homeFormDesc">Take a photo of a form and fill it by speaking your language.</p>
-        <button id="btn-home-form" class="btn btn-primary btn-block" data-t="homeFormBtn">Upload Form</button>
-      </article>
+    <section id="s-home" class="screen home" hidden>
+      <div class="home-hello">
+        <div class="hello-top">
+          <p class="hello-small"><span aria-hidden="true">🙏</span> <span data-t="namaste">Namaste</span><span id="home-hello-comma" hidden>, </span><span id="home-hello-name" class="hello-name" hidden></span></p>
+          <button id="btn-home-lang" class="hello-lang" type="button"><span aria-hidden="true">🌐</span> <span id="home-lang-name">English</span> <span aria-hidden="true">▾</span></button>
+        </div>
+        <h1 class="hello-ask" data-t="homeGreeting">Hello! How can I help you today?</h1>
+      </div>
+      <div id="home-resume" class="resume-card" hidden>
+        <p class="resume-title"><span aria-hidden="true">📝</span> <span data-t="resumeTitle">You have a form in progress</span></p>
+        <p id="home-resume-where" class="resume-where"></p>
+        <div class="two-buttons">
+          <button id="btn-resume-delete" class="btn btn-ghost" type="button" data-t="resumeDelete">Delete it</button>
+          <button id="btn-resume" class="btn btn-primary" type="button" data-t="resumeContinue">Continue</button>
+        </div>
+      </div>
+      <div id="install-card" class="install-card" hidden>
+        <p data-t="installText">Add VaaniForm to your home screen, to open it like an app.</p>
+        <div class="two-buttons">
+          <button id="btn-install-no" class="btn btn-ghost" type="button" data-t="saveNotNow">Not now</button>
+          <button id="btn-install" class="btn btn-primary" type="button" data-t="installBtn">Add to home screen</button>
+        </div>
+      </div>
+      <div class="home-cards">
+        <button id="btn-home-form" class="home-card card-form" type="button">
+          <span class="card-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg></span>
+          <span class="card-words">
+            <span class="tile-name" data-t="tileForm">Fill a Form</span>
+            <span class="tile-en" lang="en">Fill a Form</span>
+            <span class="card-desc" data-t="cardFormDesc">Complete forms simply by speaking.</span>
+            <span class="card-cta"><span data-t="ctaForm">Start now</span> <span aria-hidden="true">→</span></span>
+          </span>
+        </button>
+        <button id="btn-home-translate" class="home-card card-talk" type="button">
+          <span class="card-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h11a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M19 9h1a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-1v3l-4-3h-3"/></svg></span>
+          <span class="card-words">
+            <span class="tile-name" data-t="tileTalk">Talk to Anyone</span>
+            <span class="tile-en" lang="en">Talk to Anyone</span>
+            <span class="card-desc" data-t="cardTalkDesc">Speak in your language and understand another.</span>
+            <span class="card-cta"><span data-t="ctaTalk">Start conversation</span> <span aria-hidden="true">→</span></span>
+          </span>
+        </button>
+        <button id="btn-home-details" class="home-card card-details" type="button">
+          <span class="card-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4.5 4.5-7 8-7s6.5 2.5 8 7"/></svg></span>
+          <span class="card-words">
+            <span class="tile-name" data-t="tileDetails">My Details</span>
+            <span class="tile-en" lang="en">My Details</span>
+            <span id="home-details-desc" class="card-desc" data-t="homeDetailsDesc">Manage details you’ve saved for future forms.</span>
+            <span class="card-cta"><span data-t="ctaDetails">View details</span> <span aria-hidden="true">→</span></span>
+          </span>
+        </button>
+      </div>
+      <button id="btn-easy" class="easy-row" type="button" aria-pressed="false">
+        <span class="easy-icon" aria-hidden="true">👁</span>
+        <span class="easy-words"><span class="easy-name" data-t="easyMode">Easy Mode</span><span class="easy-desc" data-t="easyModeShort">Bigger text, fewer extras, each screen explained aloud</span></span>
+        <span id="easy-state" class="easy-state">Off</span>
+      </button>
+    </section>
+
+    <!-- My saved details -->
+    <section id="s-details" class="screen" hidden>
+      <button type="button" class="back-btn" data-back="details"><span aria-hidden="true">←</span> <span data-t="goBack">Go back</span></button>
+      <h1 class="screen-title" data-t="detailsHeading">My saved details</h1>
+      <p class="muted" data-t="detailsIntro">Say them once. When you fill a form for yourself, they are filled in for you, and you check each one.</p>
+      <label class="det-lang"><span data-t="detSpeakIn">I will speak in</span>
+        <select id="details-lang"></select></label>
+      <ul id="details-list" class="det-cards"></ul>
+      <p class="privacy" data-t="detPrivacy">Saved only on this phone. Aadhaar, PAN and bank account numbers are never saved.</p>
+      <button id="btn-details-clear" class="link-btn clear-btn" type="button" data-t="detClear">Delete all saved details</button>
     </section>
 
     <!-- Form 1: your language -->
@@ -104,7 +147,14 @@
           <input id="file-camera" type="file" accept="image/*" capture="environment" class="visually-hidden"></label>
         <label class="btn btn-ghost btn-block file-btn"><span aria-hidden="true">🖼</span> <span data-t="uploadGallery">Upload from Gallery</span>
           <input id="file-upload" type="file" accept="image/*,application/pdf" class="visually-hidden"></label>
-        <button id="btn-sample" class="link-btn" data-t="useSample">Try a sample form</button>
+        <div class="sample-row">
+          <span class="sample-label" data-t="useSample">Try a sample form</span>
+          <div class="sample-buttons">
+            <button id="btn-sample" class="btn btn-ghost" type="button" data-sample="en" lang="en">English</button>
+            <button id="btn-sample-hi" class="btn btn-ghost" type="button" data-sample="hi" lang="hi">हिन्दी</button>
+            <button id="btn-sample-te" class="btn btn-ghost" type="button" data-sample="te" lang="te">తెలుగు</button>
+          </div>
+        </div>
       </div>
       <p class="privacy" data-t="formPrivacy">The photo is sent to Sarvam AI only to find the boxes.</p>
     </section>
@@ -119,7 +169,7 @@
         <p id="check-message" class="check-message"></p>
         <div id="check-buttons" class="two-buttons"></div>
       </div>
-      <div id="check-reading" class="check-reading" hidden><span class="spinner-dark" aria-hidden="true"></span> <span data-t="readingForm">Reading the form…</span></div>
+      <div id="check-reading" class="check-reading" hidden><span class="spinner-dark" aria-hidden="true"></span> <span id="check-reading-text" data-t="readingForm">Reading the form…</span></div>
       <div id="check-detected" hidden>
         <p class="muted" data-t="detectedHeading">I think this is:</p>
         <h1 id="detected-title" class="screen-title"></h1>
@@ -138,17 +188,51 @@
       <div class="progress"><span id="fill-progress-label" class="progress-label"></span>
         <div class="progress-bar" role="progressbar" aria-labelledby="fill-progress-label"><span id="fill-progress"></span></div></div>
       <p id="fill-printed" class="fill-printed"></p>
+      <p id="fill-req" class="req-chip" hidden></p>
       <h1 id="fill-question" class="fill-question"></h1>
+      <button id="fill-help-btn" type="button" class="link-btn help-btn"><span aria-hidden="true">❓</span> <span data-t="whatIsThis">What is this?</span></button>
+      <p id="fill-explain" class="fill-explain" aria-live="polite" hidden></p>
       <p id="fill-help" class="fill-help" hidden></p>
       <p id="fill-feedback" class="fill-feedback" hidden></p>
       <div id="fill-said" class="said-card" hidden><p class="said-label" data-t="youSaid">You said</p><p id="fill-said-text" class="said-text"></p></div>
       <div id="fill-answer" class="answer-card" hidden>
         <div class="answer-head"><span class="answer-label" data-t="onForm">Will be written on the form</span><span class="tick" aria-hidden="true">✓</span></div>
+        <p id="fill-from-saved" class="from-saved" hidden><span aria-hidden="true">💾</span> <span data-t="fromSaved">From your saved details</span></p>
         <p id="fill-answer-value" class="answer-value"></p>
-        <p class="answer-q" data-t="isThisRight">Is this right?</p>
+        <div id="fill-spellings" class="spellings" hidden>
+          <p class="spellings-label" data-t="pickSpelling">Some words can be written another way. Tap the right one, or say its number.</p>
+          <div id="fill-spellings-list" class="spellings-list"></div>
+        </div>
+        <button id="fill-edit-btn" class="link-btn edit-btn" type="button" hidden><span aria-hidden="true">✏️</span> <span data-t="editAnswer">Edit answer</span></button>
+        <div id="fill-edit" class="edit-box" hidden>
+          <label for="fill-edit-input" class="edit-label" data-t="editLabel">Write it the way you want</label>
+          <input id="fill-edit-input" type="text" autocomplete="off" autocapitalize="words" spellcheck="false">
+          <button id="fill-edit-done" class="btn btn-primary" type="button" data-t="editDone">Use this</button>
+        </div>
+        <div id="answer-yes-no">
+          <p class="answer-q" data-t="isThisRight">Is this right?</p>
+          <div class="two-buttons">
+            <button id="btn-answer-no" class="btn btn-ghost"><span aria-hidden="true">🎤</span> <span data-t="speakAgain">Speak again</span></button>
+            <button id="btn-answer-yes" class="btn btn-success"><span aria-hidden="true">✓</span> <span data-t="yesContinue">Yes, continue</span></button>
+          </div>
+        </div>
+      </div>
+      <div id="fill-unsure" class="answer-card unsure-card" hidden>
+        <p id="fill-unsure-text" class="answer-value"></p>
         <div class="two-buttons">
-          <button id="btn-answer-no" class="btn btn-ghost" data-t="noChange">No, change it</button>
-          <button id="btn-answer-yes" class="btn btn-success" data-t="yesCorrect">Yes, that’s correct</button>
+          <button id="btn-unsure-no" class="btn btn-ghost" type="button" data-t="noChange">No, change it</button>
+          <button id="btn-unsure-yes" class="btn btn-success" type="button" data-t="yesCorrect">Yes, that’s correct</button>
+        </div>
+      </div>
+      <button id="fill-spell-btn" type="button" class="btn btn-ghost btn-block" hidden><span aria-hidden="true">🔤</span> <span data-t="spellOffer">Spell it letter by letter</span></button>
+      <div id="fill-spell" class="spell-card" hidden>
+        <p class="said-label" data-t="spellHeading">Spelling</p>
+        <p id="fill-spell-text" class="spell-text" aria-live="polite"></p>
+        <p class="fine" data-t="spellIntro">Say one letter or number at a time. Say “done” when finished.</p>
+        <div class="spell-actions">
+          <button id="btn-spell-cancel" class="btn btn-ghost" type="button" data-t="detCancel">Cancel</button>
+          <button id="btn-spell-undo" class="btn btn-ghost" type="button"><span aria-hidden="true">⌫</span> <span data-t="spellUndo">Delete</span></button>
+          <button id="btn-spell-done" class="btn btn-primary" type="button" data-t="done">Done</button>
         </div>
       </div>
       <div id="fill-choices" class="choice-list" hidden></div>
@@ -161,13 +245,31 @@
     <!-- Form 5: the filled form -->
     <section id="s-form-done" class="screen" hidden>
       <button type="button" class="back-btn" data-back="form-done"><span aria-hidden="true">←</span> <span data-t="goBack">Go back</span></button>
+      <div class="done-badge" aria-hidden="true">✓</div>
       <h1 class="screen-title" data-t="completeHeading">Your form is ready</h1>
+      <div class="review">
+        <h2 class="review-title" data-t="reviewTitle">Check your answers</h2>
+        <p id="review-missing" class="review-missing" hidden></p>
+        <ol id="review-list" class="review-list"></ol>
+      </div>
+      <h2 class="review-title" data-t="previewTitle">Your filled form</h2>
       <div id="overlay-wrap" class="overlay-wrap"></div>
       <p class="sign-note"><span aria-hidden="true">✍</span> <span data-t="signYourself">Please print this form and sign it yourself.</span></p>
+      <div id="save-offer" class="save-offer" hidden>
+        <h2 data-t="saveOfferHeading">Remember these details for next time?</h2>
+        <ul id="save-offer-list" class="save-list"></ul>
+        <div class="two-buttons">
+          <button id="btn-save-no" class="btn btn-ghost" type="button" data-t="saveNotNow">Not now</button>
+          <button id="btn-save-yes" class="btn btn-success" type="button" data-t="saveDetailsBtn">Save details</button>
+        </div>
+        <p class="fine" data-t="detPrivacy">Saved only on this phone. Aadhaar, PAN and bank account numbers are never saved.</p>
+      </div>
+      <p id="save-done" class="from-saved" hidden><span aria-hidden="true">✓</span> <span data-t="savedDone">Saved. Next time these are filled in for you.</span></p>
       <div class="done-actions">
         <button id="btn-preview-pdf" class="btn btn-ghost"><span aria-hidden="true">👁</span> <span data-t="previewPdf">Preview PDF</span></button>
         <button id="btn-download-pdf" class="btn btn-ghost"><span aria-hidden="true">⬇</span> <span data-t="downloadPdf">Download PDF</span></button>
         <button id="btn-print" class="btn btn-ghost"><span aria-hidden="true">🖨</span> <span data-t="printForm">Print Form</span></button>
+        <button id="btn-share-pdf" class="btn btn-ghost"><span aria-hidden="true">📤</span> <span data-t="sharePdf">Share</span></button>
         <button id="btn-finish-form" class="btn btn-primary" data-t="finishForm">Finish and delete photo</button>
       </div>
     </section>
@@ -208,6 +310,8 @@
         </button>
         <button id="btn-swap" class="pill"><span aria-hidden="true">⇄</span> <span data-t="swap">Swap</span></button>
       </div>
+      <button id="btn-chat-big" class="pill chat-big-pill" type="button" aria-pressed="false"><span aria-hidden="true">Aa</span> <span data-t="largeText">Large text</span></button>
+      <button id="btn-onemic" class="pill onemic-pill" type="button" aria-pressed="false"><span aria-hidden="true">🎙</span> <span data-t="oneMic">One mic for both</span></button>
       <ol id="chat" class="chat" aria-live="polite"></ol>
       <p id="chat-empty" class="chat-empty" data-t="emptyHint">Each person taps their own button and speaks.</p>
       <p class="privacy" data-t="privacyNote">What is said is sent to Sarvam AI to hear, translate and speak it. Nothing is saved.</p>
@@ -234,12 +338,34 @@
         <svg class="icon-mic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
         <span class="spinner" aria-hidden="true"></span>
       </button>
+      <div id="form-wave" class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
       <p id="form-mic-status" class="side-status" aria-live="polite"></p>
     </div>
     <div class="dock-right">
       <button id="fill-type-btn" class="dock-small"><span aria-hidden="true">⌨</span> <span data-t="type">Type</span></button>
       <button id="fill-skip" class="dock-small"><span aria-hidden="true">⤼</span> <span data-t="skipBox">Skip</span></button>
     </div>
+  </footer>
+
+  <!-- Language screen: choose by speaking -->
+  <footer id="welcome-dock" class="home-dock" hidden>
+    <button class="talk-mic home-mic" id="welcome-mic" data-state="idle" aria-pressed="false">
+      <span class="mic-rings" aria-hidden="true"></span>
+      <svg class="icon-mic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+      <span class="spinner" aria-hidden="true"></span>
+    </button>
+    <p id="welcome-mic-status" class="home-mic-status" aria-live="polite"></p>
+  </footer>
+
+  <!-- Home: choose by speaking -->
+  <footer id="home-dock" class="home-dock" hidden>
+    <button class="talk-mic home-mic" id="home-mic" data-state="idle" aria-pressed="false">
+      <span class="mic-rings" aria-hidden="true"></span>
+      <svg class="icon-mic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+      <span class="spinner" aria-hidden="true"></span>
+    </button>
+    <p id="home-mic-status" class="home-mic-status" aria-live="polite"></p>
+    <button id="btn-home-help" class="btn btn-ghost home-help-btn" type="button"><span aria-hidden="true">❓</span> <span data-t="needHelp">Need help?</span></button>
   </footer>
 
   <!-- One microphone for each person -->
@@ -254,6 +380,22 @@
       <p class="side-status" id="status-a" aria-live="polite"></p>
       <button class="link-btn side-type" data-who="a"><span aria-hidden="true">⌨</span> <span data-t="type">Type</span></button>
     </div>
+    <div class="side side-one" hidden>
+      <button class="talk-mic" id="mic-one" data-state="idle" aria-pressed="false">
+        <span class="mic-rings" aria-hidden="true"></span>
+        <svg class="icon-mic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+        <span class="spinner" aria-hidden="true"></span>
+      </button>
+      <p class="side-lang" id="lang-one"></p>
+      <p class="side-status" id="status-one" aria-live="polite"></p>
+      <div id="who-ask" class="who-ask" hidden>
+        <p class="who-q" data-t="whoSpoke">Who spoke?</p>
+        <div class="two-buttons">
+          <button id="who-a" class="btn btn-ghost person-a" type="button"></button>
+          <button id="who-b" class="btn btn-ghost person-b" type="button"></button>
+        </div>
+      </div>
+    </div>
     <div class="side side-b" data-who="b">
       <button class="talk-mic" id="mic-b" data-who="b" data-state="idle" aria-pressed="false">
         <span class="mic-rings" aria-hidden="true"></span>
@@ -267,6 +409,28 @@
   </footer>
 </div>
 
+<dialog id="help" class="help-dialog" aria-labelledby="help-title">
+  <h2 id="help-title" data-t="helpTitle">How to use this screen</h2>
+  <p id="help-text" class="help-text"></p>
+  <div class="help-actions">
+    <button id="btn-help-read" class="btn btn-ghost" type="button"><span aria-hidden="true">🔊</span> <span data-t="readAloud">Read aloud</span></button>
+    <button id="btn-help-close" class="btn btn-primary" type="button" data-t="gotIt">Got it</button>
+  </div>
+  <button id="btn-help-tour" class="link-btn" type="button" data-t="showTour">Show the short introduction again</button>
+</dialog>
+
+<dialog id="tour" class="tour-dialog" aria-labelledby="tour-title">
+  <p id="tour-step" class="tour-step"></p>
+  <div id="tour-art" class="tour-art" aria-hidden="true"></div>
+  <h2 id="tour-title"></h2>
+  <p id="tour-text" class="tour-text"></p>
+  <div id="tour-dots" class="tour-dots" aria-hidden="true"></div>
+  <div class="help-actions">
+    <button id="btn-tour-skip" class="btn btn-ghost" type="button" data-t="tourSkip">Skip</button>
+    <button id="btn-tour-next" class="btn btn-primary" type="button" data-t="tourNext">Next</button>
+  </div>
+</dialog>
+
 <dialog id="settings" class="settings">
   <form method="dialog">
     <h2 data-t="settings">Settings</h2>
@@ -274,8 +438,16 @@
     <label for="sel-ui" data-t="uiLanguage">App language</label>
     <select id="sel-ui">
       <option value="hi" lang="hi">हिन्दी</option>
+      <option value="en" lang="en">English</option>
       <option value="te" lang="te">తెలుగు</option>
-      <option value="en">English</option>
+      <option value="ta" lang="ta">தமிழ்</option>
+      <option value="kn" lang="kn">ಕನ್ನಡ</option>
+      <option value="ml" lang="ml">മലയാളം</option>
+      <option value="mr" lang="mr">मराठी</option>
+      <option value="bn" lang="bn">বাংলা</option>
+      <option value="gu" lang="gu">ગુજરાતી</option>
+      <option value="pa" lang="pa">ਪੰਜਾਬੀ</option>
+      <option value="od" lang="od">ଓଡ଼ିଆ</option>
     </select>
 
     <label for="tr-style" data-t="trStyle">Translation style</label>
@@ -283,6 +455,10 @@
       <option value="everyday" data-t="trEveryday">Everyday (as people speak)</option>
       <option value="formal" data-t="trFormal">Formal (traditional words)</option>
     </select>
+
+    <h3 data-t="easyHeading">Easier to use</h3>
+    <label class="check"><input id="opt-sounds" type="checkbox"> <span data-t="optSounds">Sounds and vibration when listening starts and stops</span></label>
+    <label class="check"><input id="opt-big" type="checkbox"> <span data-t="optBig">Easy Mode: bigger text and buttons, stronger colours, fewer extras, and each screen explained aloud</span></label>
 
     <h3 data-t="voiceHeading">Voice for translations</h3>
     <label class="check"><input id="voice-on" type="checkbox"> <span data-t="voiceReadAloud">Read translations aloud</span></label>
@@ -311,6 +487,15 @@
       <option value="device" data-t="sttDevice">This device’s browser</option>
     </select>
 
+    <h3 data-t="micHeading">Microphone</h3>
+    <select id="mic-device" aria-label="Microphone">
+      <option value="" data-t="micDefault">The computer’s default microphone</option>
+    </select>
+    <button id="mic-test" type="button"><span aria-hidden="true">🎙</span> <span data-t="micTest">Test the microphone</span></button>
+    <div class="level-meter" id="mic-test-meter" hidden aria-hidden="true"><span id="mic-test-level"></span></div>
+    <p id="mic-test-result" class="fine" aria-live="polite"></p>
+    <p class="fine" data-t="micNote">Used when Sarvam listens. The browser’s own listening uses the Mac’s input in System Settings → Sound.</p>
+
     <h3 data-t="sarvamHeading">Sarvam AI</h3>
     <p id="sarvam-status" class="sarvam-status"></p>
     <div id="sarvam-key-fields">
@@ -330,12 +515,15 @@
 
 <script src="fakespeech.js"></script>
 <script src="i18n.js"></script>
+  <script src="i18n-more.js"></script>
 <script src="storage.js"></script>
 <script src="parser.js"></script>
+<script src="speech-words.js"></script>
 <script src="paperform.js"></script>
 <script src="sarvam.js"></script>
 <script src="voice.js"></script>
 <script src="app.js"></script>
 <script src="formfill.js"></script>
+<script src="details.js"></script>
 </body>
 </html>

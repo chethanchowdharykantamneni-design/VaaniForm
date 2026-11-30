@@ -61,6 +61,8 @@ if (FAKE_SARVAM) {
     translateRequests: [],   // every translation request body
     transliterateRequests: [],
     readRequests: [],        // every form-reading request: { language }
+    helpRequests: [],        // every "what is this box?" request: { label, language }
+    helpFail: null,
     readFail: null,          // set to an HTTP status to make reading fail
     translateFail: null,     // set to an HTTP status to make translations fail
     fail: null,       // set to an HTTP status (e.g. 403) to make the next calls fail
@@ -267,7 +269,7 @@ async function sarvamTranscribe(blob, lang) {
     window.fakeSarvam.sttRequests.push({ language_code: locale, model: SARVAM.sttModel, mode: 'transcribe', text: blob.fakeText || '' });
     await new Promise((r) => setTimeout(r, 5));
     if (window.fakeSarvam.sttFail) throw new SarvamError('Fake Sarvam STT error', window.fakeSarvam.sttFail);
-    return { text: blob.fakeText || '', language: locale };
+    return { text: blob.fakeText || '', language: blob.fakeLanguage || locale, confidence: blob.fakeConfidence == null ? null : blob.fakeConfidence };
   }
   const ext = /mp4|aac/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : /wav/.test(blob.type) ? 'wav' : 'webm';
   const form = new FormData();
@@ -278,7 +280,8 @@ async function sarvamTranscribe(blob, lang) {
   const res = await sarvamPost(SARVAM.proxyStt, SARVAM.sttUrl, form);
   if (!res.ok) throw await sarvamError(res);
   const data = await res.json();
-  return { text: String(data.transcript || '').trim(), language: data.language_code || locale };
+  const conf = Number(data.language_probability);
+  return { text: String(data.transcript || '').trim(), language: data.language_code || locale, confidence: null, languageConfidence: Number.isFinite(conf) ? conf : null };
 }
 
 // ---------- Translation ----------
@@ -323,7 +326,7 @@ async function sarvamTransliterate(text, from, to) {
   };
   if (FAKE_SARVAM) {
     window.fakeSarvam.transliterateRequests.push(body);
-    await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, window.fakeSarvam.transliterateDelay || 5));   // tests: a slow Sarvam
     return '{' + body.target_language_code + '} ' + body.input;
   }
   const res = await sarvamPost(SARVAM.proxyTransliterate, SARVAM.transliterateUrl, JSON.stringify(body), { 'content-type': 'application/json' });
@@ -394,6 +397,144 @@ const LANG_NAMES = { hi: 'Hindi', te: 'Telugu', en: 'English', ta: 'Tamil', kn: 
 
 // Read a form photo (a JPEG data URL). Returns the form in the app's shape:
 // { readable, title, title_local: { [lang]: …, en: … }, form_language, fields: [...] }.
+// ---------- The app's words in any language ----------
+
+// { key: English text } → { key: text in lang }, in one call. {placeholders} are kept; any
+// line that loses one, or comes back empty, stays in English.
+async function sarvamTranslateUi(strings, lang) {
+  const keys = Object.keys(strings);
+  let out;
+  if (FAKE_SARVAM) {
+    window.fakeSarvam.uiRequests = (window.fakeSarvam.uiRequests || 0) + 1;
+    await new Promise((r) => setTimeout(r, 5));
+    out = Object.fromEntries(keys.map((k) => ['' + k, '[' + lang + '] ' + strings[k]]));
+  } else {
+    const body = {
+      model: SARVAM.visionModel,
+      temperature: 0.1,
+      max_tokens: 6000,
+      response_format: {
+        type: 'json_schema',
+        json_schema: {
+          name: 'app_words', strict: true,
+          schema: { type: 'object', properties: Object.fromEntries(keys.map((k) => [k, { type: 'string' }])), required: keys, additionalProperties: false },
+        },
+      },
+      messages: [{
+        role: 'user',
+        content: 'Translate each value into ' + (LANG_NAMES[lang] || 'English') + ', written in its own script, for a simple voice app used by elderly people filling a form. ' +
+          'Use short, plain, everyday words. Keep anything inside {curly braces} exactly as it is. Keep the names Sarvam AI, VaaniForm, PDF, Aadhaar and PAN. ' +
+          'Return a JSON object with exactly the same keys.\n' + JSON.stringify(strings),
+      }],
+    };
+    const res = await sarvamPost(SARVAM.proxyVision, SARVAM.visionUrl, JSON.stringify(body), { 'content-type': 'application/json' }, { timeoutMs: 60000 });
+    if (!res.ok) throw await sarvamError(res);
+    const data = await res.json();
+    out = JSON.parse(data.choices[0].message.content);
+  }
+  const words = {};
+  for (const k of keys) {
+    const v = String((out && out[k]) || '').trim();
+    const holes = (strings[k].match(/\{\w+\}/g) || []);
+    if (v && holes.every((h) => v.includes(h))) words[k] = v;
+  }
+  return words;
+}
+
+// ---------- "What is this box?" ----------
+
+// One plain sentence about a form box, in the speaker's language. Cached per label and language.
+const sarvamHelpCache = new Map();
+async function sarvamExplain(label, formTitle, lang) {
+  const key = [label, formTitle, lang].join('|');
+  if (sarvamHelpCache.has(key)) return sarvamHelpCache.get(key);
+  const job = (async () => {
+    if (FAKE_SARVAM) {
+      window.fakeSarvam.helpRequests.push({ label, language: lang });
+      await new Promise((r) => setTimeout(r, 5));
+      if (window.fakeSarvam.helpFail) throw new SarvamError('Fake help error', window.fakeSarvam.helpFail);
+      return '[help ' + lang + '] ' + label;
+    }
+    const language = LANG_NAMES[lang] || 'English';
+    const body = {
+      model: SARVAM.visionModel,
+      temperature: 0.2,
+      max_tokens: 200,
+      messages: [{
+        role: 'user',
+        content: 'A first-time user, possibly elderly, is filling a paper form' + (formTitle ? ' ("' + formTitle + '")' : '') +
+          '. Explain what the box "' + label + '" asks for, in ONE short, simple sentence in ' + language +
+          ', written in its own script. Start with the box name. Do not invent any personal details. Reply with the sentence only.',
+      }],
+    };
+    const res = await sarvamPost(SARVAM.proxyVision, SARVAM.visionUrl, JSON.stringify(body), { 'content-type': 'application/json' }, { timeoutMs: 30000 });
+    if (!res.ok) throw await sarvamError(res);
+    const data = await res.json();
+    const text = String((data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '')
+      .replace(/<think>[\s\S]*?<\/think>/g, '').trim().split('\n').filter(Boolean)[0] || '';
+    if (!text) throw new SarvamError('No explanation', 200, 'empty');
+    return text.slice(0, 300);
+  })();
+  sarvamHelpCache.set(key, job);
+  job.catch(() => sarvamHelpCache.delete(key));
+  return job;
+}
+
+// ---------- Words that can be written another way ----------
+
+// An answer said in an Indian language and written in English letters can often be written
+// another way: another spelling of a name or place (Seeta → Sita, Seetha), or a word that was
+// translated but could be kept as said, or the other way round (Salai → Road). Returns
+// [{ word, options: [up to 2 other ways] }] for such words in the written answer. Cached.
+const sarvamWordCache = new Map();
+async function sarvamWordChoices(said, written, lang, what) {
+  const key = [said, written, lang].join('|');
+  if (sarvamWordCache.has(key)) return sarvamWordCache.get(key);
+  const job = (async () => {
+    if (FAKE_SARVAM) {
+      await new Promise((r) => setTimeout(r, 5));
+      return (window.fakeSarvam.wordChoices || {})[written] || [];
+    }
+    const body = {
+      model: SARVAM.visionModel,
+      temperature: 0.1,
+      max_tokens: 600,
+      response_format: {
+        type: 'json_schema',
+        json_schema: { name: 'word_choices', strict: true, schema: {
+          type: 'object',
+          properties: { words: { type: 'array', items: {
+            type: 'object',
+            properties: { word: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } },
+            required: ['word', 'options'], additionalProperties: false,
+          } } },
+          required: ['words'], additionalProperties: false,
+        } },
+      },
+      messages: [{
+        role: 'user',
+        content: 'A person in India said this in ' + (LANG_NAMES[lang] || 'their language') + ': "' + said + '". It is ' + what +
+          ', and it was written in English letters on a form as: "' + written + '".\n' +
+          'Find the words in the written text that people in India often write another way, and for each give up to 2 other ways. Only these kinds:\n' +
+          '- another common English spelling of the same name or place (Seeta → Sita, Seetha; Lakshmi → Laxmi; Vijayawada → Vijayavada; Bengaluru → Bangalore)\n' +
+          '- a word that was translated but could be kept as said, or one kept as said that could be translated (Salai → Road; Marg → Road; Gali → Lane)\n' +
+          'Each option is ONE word with the same meaning, and a way many people really write it: no rare or made-up spellings (not Devy, Devee, Margg). ' +
+          'A word kept as said must be the word this person actually said, in English letters, not a word from another language. ' +
+          'Never change the meaning, never add or drop words. Skip numbers, punctuation, small words and words with no common other way. ' +
+          'Give each word exactly as it appears in the written text.',
+      }],
+    };
+    const res = await sarvamPost(SARVAM.proxyVision, SARVAM.visionUrl, JSON.stringify(body), { 'content-type': 'application/json' }, { timeoutMs: 20000 });
+    if (!res.ok) throw await sarvamError(res);
+    const data = await res.json();
+    const out = JSON.parse(data.choices[0].message.content);
+    return Array.isArray(out.words) ? out.words : [];
+  })();
+  sarvamWordCache.set(key, job);
+  job.catch(() => sarvamWordCache.delete(key));
+  return job;
+}
+
 async function sarvamReadForm(imageDataUrl, lang) {
   if (FAKE_SARVAM) {
     window.fakeSarvam.readRequests.push({ language: lang });

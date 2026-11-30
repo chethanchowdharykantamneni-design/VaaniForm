@@ -1,0 +1,12 @@
+{
+  "framework": null,
+  "rewrites": [
+    { "source": "/sarvam/:path*", "destination": "/api/sarvam?path=:path*" }
+  ],
+  "functions": {
+    "api/sarvam.mjs": { "maxDuration": 60 }
+  },
+  "headers": [
+    { "source": "/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
+  ]
+}

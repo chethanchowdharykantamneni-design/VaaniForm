@@ -1,0 +1,15 @@
+# Never uploaded to Vercel: the key, the Mac-only launchers and server, tests.
+.env
+.env.*
+.claude
+.DS_Store
+node_modules
+# Only for the local stt-first-call.mjs script. Uploaded, it makes Vercel take app.js
+# (the browser code) for a Node server.
+package.json
+package-lock.json
+server.mjs
+start.command
+share.command
+stt-first-call.mjs
+tests.html

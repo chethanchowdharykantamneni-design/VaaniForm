@@ -25,6 +25,11 @@ const HOST = '127.0.0.1';
 const KEY = process.env.SARVAM_API_KEY || '';
 const SARVAM = 'https://api.sarvam.ai';
 const MAX_BODY = 25 * 1024 * 1024;   // a phone photo or a short PDF
+// share.command sets this: the app is also reachable through a Cloudflare quick tunnel
+// (https://….trycloudflare.com), so phones can open it. Anyone with that link can use the
+// Sarvam key through this server, so requests are limited per minute.
+const TUNNEL = process.env.VAANIFORM_TUNNEL === '1';
+const LIMIT_PER_MIN = Number(process.env.VAANIFORM_LIMIT) || (TUNNEL ? 90 : 240);
 
 // Exact paths only: anything else is refused.
 const ROUTES = {
@@ -47,7 +52,7 @@ const TYPES = {
   '.ico': 'image/x-icon',
 };
 
-const HIDDEN = new Set(['node_modules', 'package.json', 'package-lock.json', 'server.mjs', 'start.command', 'stt-first-call.mjs']);
+const HIDDEN = new Set(['node_modules', 'package.json', 'package-lock.json', 'server.mjs', 'start.command', 'share.command', 'stt-first-call.mjs']);
 
 function send(res, status, body, type = 'text/plain; charset=utf-8') {
   res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
@@ -62,8 +67,35 @@ function sendJson(res, status, obj) {
 function fromOurPage(req) {
   const origin = req.headers.origin;
   const ours = [`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`];
-  if (origin) return ours.includes(origin);
+  if (origin && ours.includes(origin)) return true;
+  // Through a tunnel (Cloudflare, localhost.run): only the app's own page at that https link.
+  if (TUNNEL && origin && /^https:\/\/[a-z0-9.-]+$/.test(origin)) {
+    const site = req.headers['sec-fetch-site'];
+    if (site) return site === 'same-origin';
+    // Older Safari and some in-app browsers (WhatsApp, Instagram) send no Sec-Fetch-Site:
+    // then the Origin must be this very link.
+    return origin === 'https://' + (req.headers['x-forwarded-host'] || req.headers.host);
+  }
+  if (origin) return false;
   return req.headers['sec-fetch-site'] === 'same-origin';
+}
+
+// At most LIMIT_PER_MIN Sarvam requests a minute from each visitor (and 4× that in all).
+const hits = new Map();   // visitor → [timestamps]
+function overLimit(req) {
+  const now = Date.now();
+  const who = req.headers['cf-connecting-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
+    req.socket.remoteAddress || 'local';
+  const keep = (list) => list.filter((t) => now - t < 60000);
+  const mine = keep(hits.get(who) || []);
+  const all = keep(hits.get('*') || []);
+  if (mine.length >= LIMIT_PER_MIN || all.length >= LIMIT_PER_MIN * 4) return true;
+  mine.push(now);
+  all.push(now);
+  hits.set(who, mine);
+  hits.set('*', all);
+  if (hits.size > 500) for (const k of hits.keys()) { if (k !== '*') { hits.delete(k); break; } }
+  return false;
 }
 
 function readBody(req) {
@@ -82,7 +114,11 @@ function readBody(req) {
 
 async function proxy(req, res, target, method = 'POST') {
   if (req.method !== method) return send(res, 405, method + ' only');
-  if (!fromOurPage(req)) return send(res, 403, 'Only VaaniForm pages may use this');
+  if (!fromOurPage(req)) {
+    console.log(`${new Date().toISOString()} ${req.url} → 403 refused (origin ${req.headers.origin || 'none'}, fetch-site ${req.headers['sec-fetch-site'] || 'none'})`);
+    return send(res, 403, 'Only VaaniForm pages may use this');
+  }
+  if (overLimit(req)) return sendJson(res, 429, { error: { code: 'rate_limited', message: 'Too many requests. Wait a minute and try again.' } });
   if (!KEY) return sendJson(res, 503, { error: { code: 'no_key', message: 'SARVAM_API_KEY is not set in .env' } });
   let body;
   if (method === 'POST') {
@@ -127,7 +163,9 @@ function serveFile(req, res, urlPath) {
 }
 
 const server = http.createServer((req, res) => {
-  const urlPath = new URL(req.url, `http://${HOST}`).pathname;
+  // A malformed address (bots send things like "//") gets a 400, never a crash.
+  let urlPath;
+  try { urlPath = new URL(req.url, 'http://localhost').pathname; } catch { return send(res, 400, 'Bad request'); }
   if (urlPath === '/sarvam/status') return sendJson(res, 200, { ready: Boolean(KEY) });
   if (ROUTES[urlPath]) return proxy(req, res, ROUTES[urlPath]);
   return serveFile(req, res, urlPath);
@@ -135,4 +173,5 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`VaaniForm at http://localhost:${PORT}/  (Sarvam key ${KEY ? 'loaded from .env' : 'NOT set: add SARVAM_API_KEY to .env'})`);
+  if (TUNNEL) console.log(`Phone link mode: at most ${LIMIT_PER_MIN} Sarvam requests a minute per visitor.`);
 });

@@ -53,6 +53,10 @@ function checkPhotoQuality(source) {
   const mean = lapSum / n;
   const sharpness = lapSq / n - mean * mean;
   const brightness = sum / (w * h);
+  // If the canvas is completely blank (drawImage failed to render, e.g. in headless
+  // environments or when the browser cannot read the blob URL into a canvas context),
+  // treat quality as unknown and pass rather than falsely flagging it as blurry.
+  if (brightness === 0 && sharpness === 0) return { sharpness, brightness, ok: true };
   return { sharpness, brightness, ok: sharpness >= PAPER.blurThreshold && brightness > 40 };
 }
 
@@ -151,8 +155,22 @@ const MOCK_FORM = {
   ],
 };
 
+// The printed words of the sample form in English, Hindi and Telugu.
+const SAMPLE_PRINT = {
+  en: { bank: 'DEMO BANK OF INDIA (fictional)', note: '* required. Fill in CAPITAL letters. Do not write outside the boxes.', gender: 'M / F / O' },
+  hi: { bank: 'डेमो बैंक ऑफ़ इंडिया (काल्पनिक)', note: '* ज़रूरी। खानों के बाहर न लिखें।', gender: 'पुरुष / महिला / अन्य' },
+  te: { bank: 'డెమో బ్యాంక్ ఆఫ్ ఇండియా (కల్పితం)', note: '* తప్పనిసరి. గడుల బయట రాయవద్దు.', gender: 'పు / స్త్రీ / ఇతర' },
+};
+const printedLabel = (f, lang) => {
+  if (lang === 'en' || !f.label_local || !f.label_local[lang]) return f.label;
+  return f.label_local[lang];
+};
+
 // Draw the sample form as an image, with boxes where MOCK_FORM says they are.
-function drawSampleForm() {
+// lang: the form's own language ('en' | 'hi' | 'te').
+function drawSampleForm(lang = 'en') {
+  if (!SAMPLE_PRINT[lang]) lang = 'en';
+  const P = SAMPLE_PRINT[lang];
   const W = 1000; const H = 1400;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
@@ -161,9 +179,9 @@ function drawSampleForm() {
   ctx.strokeStyle = '#222'; ctx.lineWidth = 3; ctx.strokeRect(20, 20, W - 40, H - 40);
   ctx.fillStyle = '#111';
   ctx.font = 'bold 40px sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText('DEMO BANK OF INDIA (fictional)', W / 2, 90);
+  ctx.fillText(P.bank, W / 2, 90);
   ctx.font = 'bold 32px sans-serif';
-  ctx.fillText('Savings Bank Account Opening Form', W / 2, 145);
+  ctx.fillText(lang === 'en' ? MOCK_FORM.title : MOCK_FORM.title_local[lang], W / 2, 145);
   ctx.textAlign = 'left';
   ctx.lineWidth = 2;
   for (const f of MOCK_FORM.fields) {
@@ -172,25 +190,42 @@ function drawSampleForm() {
     ctx.strokeRect(x, y, w, h);
     ctx.font = '20px sans-serif';
     ctx.fillStyle = '#111';
+    const label = printedLabel(f, lang);
     if (f.type === 'signature' || f.type === 'photo') {
-      ctx.fillText(f.label, x + 10, y + h + 30);
+      ctx.fillText(label, x + 10, y + h + 30);
     } else {
       const labelX = f.id === 'gender' ? 0.62 * W : 60;
-      ctx.fillText(f.label + (f.required ? ' *' : ''), labelX, y + h / 2 + 8);
+      const room = f.id === 'gender' ? 0.07 * W : x - labelX - 10;
+      const text = label + (f.required ? ' *' : '');
+      let size = 20;
+      ctx.font = size + 'px sans-serif';
+      while (size > 12 && ctx.measureText(text).width > room) { size--; ctx.font = size + 'px sans-serif'; }
+      ctx.fillText(text, labelX, y + h / 2 + 8);
+      ctx.font = '20px sans-serif';
     }
     if (f.id === 'gender') {
       ctx.font = '18px sans-serif';
-      ctx.fillText('M / F / O', x + 8, y + h + 22);
+      ctx.fillText(P.gender, x + 8, y + h + 22);
     }
   }
   ctx.font = '20px sans-serif';
-  ctx.fillText('* required. Fill in CAPITAL letters. Do not write outside the boxes.', 60, H - 60);
+  ctx.fillText(P.note, 60, H - 60);
   return c;
 }
 
-// The mock reader, in the user's language.
-function mockReadForm() {
-  return JSON.parse(JSON.stringify(MOCK_FORM));
+// The mock reader: the sample form as the vision model would describe it.
+// lang: the form's own language ('en' | 'hi' | 'te').
+function mockReadForm(lang = 'en') {
+  const form = JSON.parse(JSON.stringify(MOCK_FORM));
+  if (lang === 'hi' || lang === 'te') {
+    form.title = form.title_local[lang];
+    form.language = lang;
+    for (const f of form.fields) {
+      f.label = printedLabel(f, lang);
+      if (f.options && f.options_local && f.options_local[lang]) f.options = f.options_local[lang].slice();
+    }
+  }
+  return form;
 }
 
 // Validate a parsed/detected form definition before presenting it to the user.

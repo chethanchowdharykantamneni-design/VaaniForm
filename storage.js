@@ -8,6 +8,19 @@ const STORE = {
   prefix: new URLSearchParams(location.search).get('store') === 'test' ? 'vaaniform-test.' : 'vaaniform.',
 };
 
+// ?fresh starts over as if VaaniForm had never been opened in this browser: saved details,
+// language, settings and any form in progress are deleted (only VaaniForm's own data).
+if (new URLSearchParams(location.search).has('fresh')) {
+  try {
+    for (const s of [localStorage, sessionStorage]) {
+      Object.keys(s).filter((k) => k.startsWith(STORE.prefix)).forEach((k) => s.removeItem(k));
+    }
+  } catch (e) { /* storage blocked */ }
+  const clean = new URLSearchParams(location.search);
+  clean.delete('fresh');
+  history.replaceState(null, '', location.pathname + (clean.size ? '?' + clean : '') + location.hash);
+}
+
 function storeGet(key, fallback) {
   try {
     const raw = localStorage.getItem(STORE.prefix + key);
@@ -25,7 +38,7 @@ function storeSet(key, value) {
 // engine: 'auto' (Sarvam's natural voice when available) | 'sarvam' | 'device'.
 // stt:    'auto' (Sarvam listening when available) | 'sarvam' | 'device'.
 
-const VOICE_DEFAULTS = { on: false, rate: 0.95, pitch: 1, volume: 0.8, voices: {}, style: 'auto', engine: 'auto', speaker: '', stt: 'auto', version: 3 };
+const VOICE_DEFAULTS = { on: false, rate: 0.95, pitch: 1, volume: 0.8, voices: {}, style: 'auto', engine: 'auto', speaker: '', stt: 'auto', micId: '', version: 3 };
 const VOICE_STYLES = new Set(['auto', 'female', 'male']);
 const ENGINES = ['auto', 'sarvam', 'device'];
 
@@ -41,6 +54,7 @@ function getVoicePrefs() {
   merged.engine = ENGINES.includes(merged.engine) ? merged.engine : 'auto';
   merged.stt = ENGINES.includes(merged.stt) ? merged.stt : 'auto';
   merged.speaker = typeof merged.speaker === 'string' ? merged.speaker : '';
+  merged.micId = typeof merged.micId === 'string' ? merged.micId : '';
   if (!stored || stored.version !== 3) {
     // Older versions: slow default speed, and the device voice as the default engine.
     if (merged.rate === 0.85) merged.rate = VOICE_DEFAULTS.rate;
@@ -53,7 +67,7 @@ function getVoicePrefs() {
 
 function setVoicePrefs(prefs) {
   if (!prefs || typeof prefs !== 'object') return;
-  const { on, rate, pitch, volume, voices, style, engine, speaker, stt } = prefs;
+  const { on, rate, pitch, volume, voices, style, engine, speaker, stt, micId } = prefs;
   storeSet('voice', {
     on: Boolean(on),
     rate: Number(rate) || VOICE_DEFAULTS.rate,
@@ -64,6 +78,7 @@ function setVoicePrefs(prefs) {
     engine: ENGINES.includes(engine) ? engine : 'auto',
     stt: ENGINES.includes(stt) ? stt : 'auto',
     speaker: typeof speaker === 'string' ? speaker : '',
+    micId: typeof micId === 'string' ? micId : '',
     version: 3,
   });
 }

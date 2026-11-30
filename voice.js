@@ -353,11 +353,12 @@ function mergeLines(lines) {
 }
 
 class VoiceManager {
-  constructor({ micManager, getPrefs, getConfig, onListeningChange, onSpeakingChange, onCaption, onLiveTranscript, onVisibilityPause, onTtsError, onSttError, onSttProcessing }) {
+  constructor({ micManager, getPrefs, getConfig, onListeningChange, onSpeakingChange, onCaption, onLiveTranscript, onVisibilityPause, onTtsError, onSttError, onSttProcessing, onLevel }) {
     this.mic = micManager || new MicPermissionManager();
     this.onTtsError = onTtsError || (() => {});
     this.onSttError = onSttError || (() => {});
     this.onSttProcessing = onSttProcessing || (() => {});
+    this.onLevel = onLevel || (() => {});   // 0–1 while Sarvam records
     this._stream = null;         // one microphone stream, kept open while Sarvam listens
     this._audioCtx = null;
     this._sttBroken = false;     // Sarvam refused the key or ran out of credits: stop trying
@@ -403,7 +404,11 @@ class VoiceManager {
         this.stopListening();
         this.stopSpeaking();
         this._shutdownKeepAlive();   // never leave the microphone on in a hidden tab
-        this._releaseStream();
+        // Where the browser remembers "Allow", close the microphone. Where it does not
+        // (Safari, file://), closing it means asking again, so mute it instead: nothing is
+        // heard or recorded while the tab is hidden.
+        if (permissionIsRemembered()) this._releaseStream();
+        else if (this._stream) this._stream.getAudioTracks().forEach((t) => { t.enabled = false; });
         if (wasActive) this.onVisibilityPause();
       }
     };
@@ -827,8 +832,9 @@ class VoiceManager {
       if (serial !== this._listenSerial) return { status: 'cancelled' };
       // Sarvam could not be used for this answer: the browser listens instead.
     }
-    // An open recording stream can block the browser's recogniser (Android): release it.
-    if (this._stream) this._releaseStream();
+    // An open recording stream can block the browser's recogniser on Android: release it
+    // there only. Elsewhere, closing it would make Safari ask for the microphone again.
+    if (this._stream && /Android/.test(navigator.userAgent || '')) this._releaseStream();
 
     const perm = await this.mic.ensurePermission();
     if (serial !== this._listenSerial) return { status: 'cancelled' };
@@ -909,11 +915,22 @@ class VoiceManager {
   // ---------- Sarvam speech to text: record one answer, then transcribe it ----------
 
   async _getStream() {
-    if (this._stream && this._stream.getAudioTracks().some((t) => t.readyState === 'live')) return this._stream;
+    const micId = this.getPrefs().micId || '';
+    if (this._stream && this._streamMicId !== micId) this._releaseStream();
+    if (this._stream && this._stream.getAudioTracks().some((t) => t.readyState === 'live')) {
+      this._stream.getAudioTracks().forEach((t) => { t.enabled = true; });   // un-mute after a hidden tab
+      return this._stream;
+    }
+    const audio = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
     try {
-      this._stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      try {
+        this._stream = await navigator.mediaDevices.getUserMedia({ audio: micId ? { ...audio, deviceId: { exact: micId } } : audio });
+      } catch (err) {
+        // The chosen microphone is unplugged: use the default one.
+        if (!micId || !err || !['OverconstrainedError', 'NotFoundError', 'NotReadableError'].includes(err.name)) throw err;
+        this._stream = await navigator.mediaDevices.getUserMedia({ audio });
+      }
+      this._streamMicId = micId;
       this.mic.markGranted();
       return this._stream;
     } catch (err) {
@@ -923,6 +940,9 @@ class VoiceManager {
       return null;
     }
   }
+
+  // The one microphone stream, for the microphone test in Settings (no second prompt).
+  openMicrophone() { return this._getStream(); }
 
   _releaseStream() {
     if (this._activeSession && this._activeSession.kind === 'sarvam') this._activeSession.cancel();
@@ -966,10 +986,11 @@ class VoiceManager {
       let heard = false;
       let lastVoiceAt = 0;
       let outcome = null;
-      const endPause = Math.min(cfg.idleMs || 1500, 1500);   // a pause this long ends the answer
+      const endPause = Math.min(cfg.idleMs || 2000, 2000);   // a pause this long ends the answer
 
       const cleanup = () => {
         clearInterval(timer);
+        this.onLevel(0);
         try { source.disconnect(); } catch (e) { /* ignore */ }
         if (this._activeSession === session) this._activeSession = null;
       };
@@ -1003,8 +1024,16 @@ class VoiceManager {
         for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
         const rms = Math.sqrt(sum / samples.length);
         const now = Date.now();
-        if (now - startedAt < 300) { floor += rms; floorSamples++; return; }
-        const threshold = Math.max(0.015, (floorSamples ? floor / floorSamples : 0) * 3);
+        this.onLevel(Math.min(1, rms / 0.12));
+        // The first 0.3 s measures the room. Anything louder than a quiet room is already
+        // speech (people often start talking as they tap), so it is not counted as the room.
+        if (now - startedAt < 300) {
+          if (rms < 0.02) { floor += rms; floorSamples++; } else { speechMs += 50; lastVoiceAt = now; }
+          return;
+        }
+        // Speech is sound well above the room, but never needs to be loud: a quiet laptop
+        // microphone still counts.
+        const threshold = Math.min(0.03, Math.max(0.01, (floorSamples ? floor / floorSamples : 0) * 3));
         if (rms > threshold) {
           speechMs += 50;
           lastVoiceAt = now;
@@ -1030,10 +1059,10 @@ class VoiceManager {
     this.mic.setActivity(MIC_STATES.PROCESSING);
     this.onSttProcessing(true);
     try {
-      const { text } = await window.sarvamTranscribe(blob, lang);
+      const { text, language, confidence } = await window.sarvamTranscribe(blob, lang);
       if (serial !== this._listenSerial) return { status: 'cancelled' };
       this._sttFailures = 0;
-      return text ? { status: 'ok', text, alternatives: [text], confidence: null } : { status: 'nothing' };
+      return text ? { status: 'ok', text, alternatives: [text], confidence: confidence == null ? null : confidence, language } : { status: 'nothing' };
     } catch (err) {
       if (serial !== this._listenSerial) return { status: 'cancelled' };
       // The person has already finished speaking, so the browser cannot hear it now.
@@ -1081,6 +1110,7 @@ class VoiceManager {
           this._setListening(false, null);
           const blob = new Blob([new Uint8Array([0])], { type: 'audio/webm' });
           blob.fakeText = text;
+          if (item && typeof item === 'object') { blob.fakeConfidence = item.confidence; blob.fakeLanguage = item.language; }
           resolve(await this._sarvamTranscribe(blob, lang, serial));
         }, 10);
       };

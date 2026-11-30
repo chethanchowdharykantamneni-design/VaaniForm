@@ -9,7 +9,8 @@
     'haan', 'haa', 'han', 'ha', 'sahi', 'sahi hai', 'theek', 'theek hai', 'thik hai', 'bilkul', 'ji haan',
     'हाँ', 'हां', 'हा', 'सही', 'सही है', 'ठीक', 'ठीक है', 'बिल्कुल', 'जी हाँ', 'जी हां', 'यस', 'ओके', 'करेक्ट',
     'avunu', 'aunu', 'sare', 'sari', 'saraina', 'correct andi',
-    'అవును', 'అవునండి', 'సరే', 'సరి', 'సరైనదే', 'కరెక్ట్', 'ఎస్', 'ఓకే',
+    'అవును', 'అవునండి', 'సరే', 'సరి', 'సరైనదే', 'కరెక్ట్', 'కరెక్టే', 'ఎస్', 'ఓకే', 'బాగుంది', 'సరిగ్గా ఉంది', 'సరిగ్గానే ఉంది',
+    'కరెక్ట్ గా ఉంది', 'correct ga undi', 'sariga undi', 'sarigga undi', 'baagundi', 'bagundi',
     // Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi, Odia
     'ஆம்', 'ஆமா', 'ஆமாம்', 'சரி', 'சரிதான்', 'ಹೌದು', 'ಸರಿ', 'ಸರಿ ಇದೆ', 'അതെ', 'ശരി', 'ശരിയാണ്',
     'हो', 'होय', 'बरोबर', 'হ্যাঁ', 'হ্যা', 'ঠিক', 'ঠিক আছে', 'હા', 'બરાબર', 'ਹਾਂ', 'ਹਾਂਜੀ', 'ਠੀਕ', 'ਠੀਕ ਹੈ', 'ହଁ', 'ହଁ ଠିକ୍', 'ଠିକ୍',
@@ -60,10 +61,18 @@
   const has = (s, phrases) => phrases.some((p) => s.includes(' ' + p + ' '));
   const short = (text) => String(text).trim().split(/\s+/).length <= 5 && !/\d/.test(text);
 
+  // Speech-to-text writes Telugu "yes" and "no" in many ways: avunu, avvanu, aunu, ounu,
+  // అవును, అవ్వును, అవ్వను, ఔను, అవునండీ… and kaadu, kaadhu, కాదండీ. These count as yes / no.
+  const YES_LIKE = [/^a+(v+[aeiou]*|w+[aeiou]*|u)n+[aeiou]+(ndi|ndee)?$/, /^(ou|au|ow)n+[uo]+(ndi|ndee)?$/,
+    /^అవ(్వ)?[ుూ]?న[ుూ]?(ండి|ండీ)?$/u, /^ఔన[ుూ]?(ండి|ండీ)?$/u, /^హా+ం?$/u];
+  const NO_LIKE = [/^ka+d+h?[uo]+(ndi|ndee)?$/, /^కాద[ుూ]?(ండి|ండీ)?$/u, /^వద్ద[ుూ]?(ండి|ండీ)?$/u];
+  const likeWords = (s) => ' ' + s.trim().split(' ').map((w) => (YES_LIKE.some((re) => re.test(w)) ? 'yes'
+    : NO_LIKE.some((re) => re.test(w)) ? 'no' : w)).join(' ') + ' ';
+
   // 'yes' | 'no' | null. Only a reply made of yes/no words counts; anything else is an answer.
   function yesNo(text) {
     if (!short(text)) return null;
-    const s = clean(text);
+    const s = likeWords(clean(text));
     if (s.trim() === 'ji' || s.trim() === 'जी') return 'yes';
     const y = has(s, YES);
     const n = has(s, NO);

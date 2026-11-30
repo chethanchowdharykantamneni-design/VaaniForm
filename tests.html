@@ -1164,6 +1164,30 @@
       return problems;
     });
 
+    flow('form: every name gets its spellings (Chethan → Chetan, not only Chowdhary), and "avvanu" is a yes, not an answer', async (app) => {
+      const problems = [];
+      const yn = app.w.SpeechWords.yesNo;
+      for (const s of ['avunu', 'Avvanu', 'aunu', 'ounu', 'avunandi', 'అవును', 'అవ్వును', 'అవ్వను', 'ఔను', 'అవునండీ', 'హా', 'బాగుంది', 'అవును, సరిగ్గా ఉంది']) if (yn(s) !== 'yes') problems.push('"' + s + '" is not a yes');
+      for (const s of ['kaadhu', 'కాదండీ', 'వద్దండి']) if (yn(s) !== 'no') problems.push('"' + s + '" is not a no');
+      for (const s of ['Anand', 'Avinash', 'Anu', 'అనంత్', 'Chethan']) if (yn(s) !== null) problems.push('"' + s + '" taken as yes or no');
+      await startForm(app, 'te');
+      // Sarvam suggests spellings for Chowdhary only; the phone adds Chethan → Chetan.
+      app.w.fakeSarvam.wordChoices = { 'K Chethan Chowdhary': [{ word: 'Chowdhary', options: ['Choudhary', 'Chaudhary'] }] };
+      $$(app, '#btn-sample').click();
+      await waitFor(() => visible($$(app, '#btn-start-fill')), 'the detected form');
+      $$(app, '#btn-start-fill').click();
+      app.say('K Chethan Chowdhary');
+      await waitFor(() => atField(app, 'full_name', 'confirm') && visible($$(app, '#fill-spellings')), 'the word choices');
+      const chips = $all(app, '#fill-spellings-list .spelling-btn').map((b) => b.textContent);
+      if (show(chips) !== show(['1Chethan', '2Chetan', '3Chowdhary', '4Choudhary', '5Chaudhary'])) problems.push('choices: ' + show(chips));
+      app.say('రెండు');   // "two"
+      await waitFor(() => $$(app, '#fill-answer-value').textContent === 'K Chetan Chowdhary', 'choice 2 by voice');
+      app.say('avvanu');
+      await waitFor(() => FF(app).answers.full_name, 'the name accepted by "avvanu"');
+      if (FF(app).answers.full_name.value !== 'K Chetan Chowdhary') problems.push('on the form: ' + FF(app).answers.full_name.value);
+      return problems;
+    }, '&fakesarvam&voice=off');
+
     flow('form: words that can be written another way are offered (Seeta → Sita / Seetha), by tap or by number', async (app) => {
       await startForm(app, 'te');
       app.w.fakeSarvam.wordChoices = {

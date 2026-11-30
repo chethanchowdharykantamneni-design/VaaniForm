@@ -662,7 +662,8 @@
     F.stage = 'confirm';
     if (canOfferWords(f, result)) {
       const what = f.type === 'name' ? "a person's name" : f.type === 'address' ? 'an address' : 'the answer to "' + (f.label || f.id) + '"';
-      sarvamWordChoices(text, result.value, spokenLang(text, F.lang), what).then((list) => offerWords(result, list)).catch(() => {});
+      const isName = f.type === 'name';
+      sarvamWordChoices(text, result.value, spokenLang(text, F.lang), what).then((list) => offerWords(result, list, isName)).catch(() => offerWords(result, [], isName));
     }
     A.render();
     // "Is this right?" can be answered by saying yes or no.
@@ -678,12 +679,37 @@
   const sameCase = (w, like) => (like === like.toUpperCase() && like.length > 1 ? w.toUpperCase()
     : /^[A-Z]/.test(like) ? w.charAt(0).toUpperCase() + w.slice(1) : w);
 
-  function offerWords(result, list) {
+  // Common other spellings of Indian names, made on the phone, for names Sarvam gave none for:
+  // Chethan ↔ Chetan, Geetha ↔ Geeta, Seetha → Sitha, Pooja → Puja, Lakshmi → Laxmi, Chowdhary → Choudhary.
+  function nameSpellings(word) {
+    const w = word.toLowerCase();
+    if (w.length < 4 || !/^[a-z]+$/.test(w)) return [];
+    const out = [
+      w.replace(/([aeiou])th(?=[aeiou])/g, '$1t'),
+      w.replace(/([aeiou])t(?=[aeiou])/g, '$1th'),
+      w.replace(/ee/g, 'i'),
+      w.replace(/oo/g, 'u'),
+      w.replace(/ksh/g, 'x'),
+      w.replace(/ow/g, 'ou'),
+    ];
+    return [...new Set(out)].filter((o) => o !== w).slice(0, 2);
+  }
+
+  function offerWords(result, list, isName) {
     if (F.pending !== result || F.stage !== 'confirm') return;
     const tokens = String(result.value).split(/([\s,.;:/()-]+)/);   // words at even places
     const used = new Set();
     const choices = [];
-    for (const item of list || []) {
+    list = (list || []).slice();
+    if (isName) {
+      const named = new Set(list.map((item) => String((item && item.word) || '').trim().toLowerCase()));
+      tokens.forEach((tk, j) => {
+        if (j % 2 || named.has(tk.toLowerCase())) return;
+        const options = nameSpellings(tk);
+        if (options.length) list.push({ word: tk, options });
+      });
+    }
+    for (const item of list) {
       const w = String((item && item.word) || '').trim().toLowerCase();
       const at = tokens.findIndex((tk, j) => j % 2 === 0 && !used.has(j) && tk && tk.toLowerCase() === w);
       if (at < 0) continue;

@@ -575,7 +575,7 @@ async function sarvamWordChoices(said, written, lang, what) {
         content: 'A person in India said this in ' + (LANG_NAMES[lang] || 'their language') + ': "' + said + '". It is ' + what +
           ', and it was written in English letters on a form as: "' + written + '".\n' +
           'Find the words in the written text that people in India often write another way, and for each give up to 2 other ways. Only these kinds:\n' +
-          '- another common English spelling of the same name or place (Seeta → Sita, Seetha; Lakshmi → Laxmi; Vijayawada → Vijayavada; Bengaluru → Bangalore)\n' +
+          '- another common English spelling of the same name or place (Seeta → Sita, Seetha; Chethan → Chetan; Chowdhary → Choudhary, Chaudhary; Lakshmi → Laxmi; Pooja → Puja; Vijayawada → Vijayavada; Bengaluru → Bangalore). Check EVERY name in the text, not just one.\n' +
           '- a word that was translated but could be kept as said, or one kept as said that could be translated (Salai → Road; Marg → Road; Gali → Lane)\n' +
           'Each option is ONE word with the same meaning, and a way many people really write it: no rare or made-up spellings (not Devy, Devee, Margg). ' +
           'A word kept as said must be the word this person actually said, in English letters, not a word from another language. ' +

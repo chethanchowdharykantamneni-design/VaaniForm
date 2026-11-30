@@ -12,7 +12,7 @@ VaaniForm is a mobile-first web app for people in India who find typing and form
 
 **1. Translate a conversation.** Two people, each in their own language, take turns at their own microphone. Each message is shown in both languages and can be read aloud. With **One mic for both**, either person just speaks and Sarvam works out which language it was.
 
-**2. Fill a paper form.** Take a photo of a form (or upload a PDF, or try a sample in English, Hindi or Telugu):
+**2. Fill a paper form.** Take a photo of a form, or upload a PDF:
 
 1. Sarvam's vision model finds the boxes and shows them in your language.
 2. The app asks one box at a time, in your language. You answer by voice.
@@ -115,7 +115,7 @@ For a permanent link that works with your Mac switched off (`https://<name>.verc
 | `speech-words.js` | Spoken yes/no, commands and spelled letters in Hindi, Telugu and English |
 | `voice.js` | Microphone, listening and speaking |
 | `sarvam.js` | Sarvam AI calls: speech to text, voice, translation, transliteration, form and paper reading, letters, help |
-| `parser.js`, `paperform.js` | Spoken numbers and dates; sample forms and PDF output |
+| `parser.js`, `paperform.js` | Spoken numbers and dates; the sample form used by the tests, and PDF output |
 | `i18n.js`, `i18n-more.js`, `storage.js` | The app's words: Hindi, Telugu and English, then the other 8 languages; browser storage |
 | `server.mjs` | Serves the app and passes Sarvam calls through with the key |
 | `start.command`, `share.command` | Launchers for this Mac, and for a phone link |
@@ -130,7 +130,7 @@ The tests use scripted speech and a stand-in for Sarvam, so they spend no credit
 |---|---|---|
 | 0:00 | Open VaaniForm on the phone (the `share.command` link). Tap **Get Started**. | "VaaniForm helps people fill forms and talk across languages, just by speaking." |
 | 0:08 | Tap **Fill a form**, choose **తెలుగు**, tap **Continue**. | "Meet a Telugu speaker opening a bank account." |
-| 0:15 | Photograph the printed sample form (or tap **English** under *Try a sample form*). Tap **Yes, read it**. | Show the boxes it found, listed in Telugu. |
+| 0:15 | Photograph a paper form. Tap **Yes, read it**. | Show the boxes it found, listed in Telugu. |
 | 0:25 | Tap **Yes, start filling**. Answer by voice: "సీతా దేవి", "అవును". | "Sita Devi" appears in English letters, confirmed by voice alone. |
 | 0:35 | Say a date like "పదిహేను ఆగస్టు 1960", then "అవును". Say "సహాయం" on the Nominee box. | The date is written as 15/08/1960. Help explains the box in Telugu. |
 | 0:45 | Say the Aadhaar number, then "అవును". | It's masked (XXXX XXXX 0123) and never sent to the cloud. |

@@ -75,11 +75,7 @@ const I18N = {
     te: 'మీరు జవాబులు చెప్పే భాషను ఎంచుకోండి. ఫారం ఏ భాషలో ఉన్నా పర్వాలేదు.',
     en: 'Choose the language you will speak your answers in. The form itself can be in any language.',
   },
-  helpUpload: {
-    hi: 'फ़ॉर्म की साफ़ फ़ोटो लें, या PDF चुनें। आप नमूना फ़ॉर्म से भी आज़मा सकते हैं।',
-    te: 'ఫారం స్పష్టమైన ఫోటో తీయండి, లేదా PDF ఎంచుకోండి. నమూనా ఫారంతో కూడా ప్రయత్నించవచ్చు.',
-    en: 'Take a clear photo of the form, or choose a PDF. You can also try a sample form.',
-  },
+  helpUpload: { hi: "फ़ॉर्म की साफ़ फ़ोटो लें, या PDF चुनें।", te: "ఫారం యొక్క స్పష్టమైన ఫోటో తీయండి, లేదా PDF ఎంచుకోండి.", en: "Take a clear photo of the form, or choose a PDF." },
   helpCheck: {
     hi: 'ये आपके फ़ॉर्म में मिले खाने हैं। अगर ठीक लगें, तो भरना शुरू करने के लिए बटन दबाएँ।',
     te: 'ఇవి మీ ఫారంలో దొరికిన ఖాళీలు. సరిగ్గా ఉంటే, నింపడం మొదలుపెట్టడానికి బటన్ నొక్కండి.',

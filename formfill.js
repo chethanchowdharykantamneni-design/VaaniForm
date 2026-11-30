@@ -1546,6 +1546,8 @@
   $('file-camera').addEventListener('change', (e) => loadFile(e.target.files[0]));
   $('file-upload').addEventListener('change', (e) => loadFile(e.target.files[0]));
   document.querySelectorAll('[data-sample]').forEach((b) => b.addEventListener('click', () => useSample(b.dataset.sample)));
+  // The sample forms are for the automated tests only; people fill a real form from a photo.
+  $('form-samples').hidden = !new URLSearchParams(location.search).has('fakespeech');
   $('btn-start-fill').addEventListener('click', beforeFilling);
   $('btn-not-this').addEventListener('click', retake);
   $('btn-answer-yes').addEventListener('click', accept);
